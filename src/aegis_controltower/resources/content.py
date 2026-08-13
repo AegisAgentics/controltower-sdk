@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import mimetypes
+import os
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timezone
@@ -125,11 +126,12 @@ def _content_id(result: IngestionResult) -> str:
     return result.content_id
 
 
-def _sha256(path: Path) -> str:
+def _sha256_stream(stream: BinaryIO) -> str:
+    """Hash an open upload descriptor and rewind it for streaming."""
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(_CHUNK_SIZE):
-            digest.update(chunk)
+    while chunk := stream.read(_CHUNK_SIZE):
+        digest.update(chunk)
+    stream.seek(0)
     return digest.hexdigest()
 
 
@@ -462,24 +464,24 @@ class ContentResource:
             timeout=timeout,
             idempotencyKey=idempotency_key,
         )
-        size = request.path.stat().st_size
         mime_type = _mime_type(request.path)
-        allocation = RequestFileUploadRequest(
-            collectionId=request.collection_id,
-            fileName=request.path.name,
-            mimeType=mime_type,
-            size=size,
-            sha256=_sha256(request.path),
-        )
-        data = self._transport.execute(
-            "RequestFileUpload", REQUEST_FILE_UPLOAD, {"input": _variables(allocation)}
-        )
-        session = FileUploadSession.model_validate(_root(data, "requestFileUpload"))
-        if size > session.max_bytes:
-            raise RequestError("Local file exceeds the delegated upload size limit")
-        if self._now() >= session.expires_at:
-            raise RequestError("Delegated upload session expired before transfer")
         with request.path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            allocation = RequestFileUploadRequest(
+                collectionId=request.collection_id,
+                fileName=request.path.name,
+                mimeType=mime_type,
+                size=size,
+                sha256=_sha256_stream(stream),
+            )
+            data = self._transport.execute(
+                "RequestFileUpload", REQUEST_FILE_UPLOAD, {"input": _variables(allocation)}
+            )
+            session = FileUploadSession.model_validate(_root(data, "requestFileUpload"))
+            if size > session.max_bytes:
+                raise RequestError("Local file exceeds the delegated upload size limit")
+            if self._now() >= session.expires_at:
+                raise RequestError("Delegated upload session expired before transfer")
             uploaded_data = self._transport.upload(
                 session.upload_url,
                 session.upload_token.get_secret_value(),
@@ -922,25 +924,25 @@ class AsyncContentResource:
             timeout=timeout,
             idempotencyKey=idempotency_key,
         )
-        size = request.path.stat().st_size
         mime_type = _mime_type(request.path)
-        digest = await asyncio.to_thread(_sha256, request.path)
-        allocation = RequestFileUploadRequest(
-            collectionId=request.collection_id,
-            fileName=request.path.name,
-            mimeType=mime_type,
-            size=size,
-            sha256=digest,
-        )
-        data = await self._transport.execute(
-            "RequestFileUpload", REQUEST_FILE_UPLOAD, {"input": _variables(allocation)}
-        )
-        session = FileUploadSession.model_validate(_root(data, "requestFileUpload"))
-        if size > session.max_bytes:
-            raise RequestError("Local file exceeds the delegated upload size limit")
-        if self._now() >= session.expires_at:
-            raise RequestError("Delegated upload session expired before transfer")
         with request.path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            digest = await asyncio.to_thread(_sha256_stream, stream)
+            allocation = RequestFileUploadRequest(
+                collectionId=request.collection_id,
+                fileName=request.path.name,
+                mimeType=mime_type,
+                size=size,
+                sha256=digest,
+            )
+            data = await self._transport.execute(
+                "RequestFileUpload", REQUEST_FILE_UPLOAD, {"input": _variables(allocation)}
+            )
+            session = FileUploadSession.model_validate(_root(data, "requestFileUpload"))
+            if size > session.max_bytes:
+                raise RequestError("Local file exceeds the delegated upload size limit")
+            if self._now() >= session.expires_at:
+                raise RequestError("Delegated upload session expired before transfer")
             uploaded_data = await self._transport.upload(
                 session.upload_url,
                 session.upload_token.get_secret_value(),

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -101,11 +101,13 @@ class FakeTransport:
         *,
         upload_result: dict[str, Any] | None = None,
         upload_error: Exception | None = None,
+        on_request_upload: Callable[[], None] | None = None,
     ) -> None:
         self.responses = responses
         self.calls: list[tuple[str, str, Mapping[str, JsonValue]]] = []
         self.upload_result = upload_result
         self.upload_error = upload_error
+        self.on_request_upload = on_request_upload
         self.upload_calls: list[dict[str, Any]] = []
         self.upload_stream: BinaryIO | None = None
 
@@ -116,7 +118,10 @@ class FakeTransport:
         variables: Mapping[str, JsonValue],
     ) -> dict[str, Any]:
         self.calls.append((operation_name, query, variables))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if operation_name == "RequestFileUpload" and self.on_request_upload is not None:
+            self.on_request_upload()
+        return response
 
     def upload(
         self,
@@ -151,11 +156,16 @@ class FakeAsyncTransport:
         responses: list[dict[str, Any]],
         *,
         upload_result: dict[str, Any] | None = None,
+        upload_error: Exception | None = None,
+        on_request_upload: Callable[[], None] | None = None,
     ) -> None:
         self.responses = responses
         self.calls: list[tuple[str, str, Mapping[str, JsonValue]]] = []
         self.upload_result = upload_result
+        self.upload_error = upload_error
+        self.on_request_upload = on_request_upload
         self.upload_calls: list[dict[str, Any]] = []
+        self.upload_stream: BinaryIO | None = None
 
     async def execute(
         self,
@@ -164,7 +174,10 @@ class FakeAsyncTransport:
         variables: Mapping[str, JsonValue],
     ) -> dict[str, Any]:
         self.calls.append((operation_name, query, variables))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if operation_name == "RequestFileUpload" and self.on_request_upload is not None:
+            self.on_request_upload()
+        return response
 
     async def upload(
         self,
@@ -174,6 +187,7 @@ class FakeAsyncTransport:
         content_length: int,
         content_type: str,
     ) -> dict[str, Any]:
+        self.upload_stream = stream
         body = stream.read()
         self.upload_calls.append(
             {
@@ -184,6 +198,8 @@ class FakeAsyncTransport:
                 "body": body,
             }
         )
+        if self.upload_error is not None:
+            raise self.upload_error
         assert self.upload_result is not None
         return self.upload_result
 
@@ -536,6 +552,31 @@ def test_file_descriptor_closes_when_delegated_upload_fails(tmp_path: Path) -> N
     assert len(transport.calls) == 1
 
 
+def test_file_ingestion_streams_the_validated_file_descriptor_when_path_is_replaced(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "architecture.pdf"
+    original_body = b"validated architecture bytes"
+    replacement_body = b"replacement file contents"
+    path.write_bytes(original_body)
+    replacement = tmp_path / "replacement.pdf"
+    replacement.write_bytes(replacement_body)
+    transport = FakeTransport(
+        [
+            {"requestFileUpload": upload_session()},
+            {"ingestFileReference": INGESTION_RESULT},
+            {"content": {**CONTENT, "sourceType": "file", "size": len(original_body)}},
+        ],
+        upload_result=upload_completion(path.name, "application/pdf", len(original_body)),
+        on_request_upload=lambda: os.replace(replacement, path),
+    )
+
+    ContentResource(transport).ingest_file("collection-1", path)
+
+    assert transport.upload_calls[0]["body"] == original_body
+    assert transport.upload_calls[0]["contentLength"] == len(original_body)
+
+
 def test_expired_upload_session_is_rejected_without_exposing_or_using_token(
     tmp_path: Path,
 ) -> None:
@@ -590,6 +631,47 @@ def test_wait_until_done_returns_success_and_raises_terminal_processing_failure(
         )
 
     assert raised.value.details == {"contentId": "content-1", "status": "FAILED"}
+
+
+@pytest.mark.asyncio
+async def test_async_file_ingestion_streams_the_validated_file_descriptor_when_path_is_replaced(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "async.pdf"
+    original_body = b"validated asynchronous bytes"
+    replacement_body = b"replacement asynchronous bytes"
+    path.write_bytes(original_body)
+    replacement = tmp_path / "replacement-async.pdf"
+    replacement.write_bytes(replacement_body)
+    transport = FakeAsyncTransport(
+        [
+            {"requestFileUpload": upload_session()},
+            {"ingestFileReference": INGESTION_RESULT},
+            {"content": {**CONTENT, "sourceType": "file", "size": len(original_body)}},
+        ],
+        upload_result=upload_completion(path.name, "application/pdf", len(original_body)),
+        on_request_upload=lambda: os.replace(replacement, path),
+    )
+
+    await AsyncContentResource(transport).ingest_file("collection-1", path)
+
+    assert transport.upload_calls[0]["body"] == original_body
+    assert transport.upload_calls[0]["contentLength"] == len(original_body)
+
+
+@pytest.mark.asyncio
+async def test_async_file_descriptor_closes_when_delegated_upload_fails(tmp_path: Path) -> None:
+    path = tmp_path / "async.pdf"
+    path.write_bytes(b"pdf bytes")
+    transport = FakeAsyncTransport(
+        [{"requestFileUpload": upload_session()}],
+        upload_error=RequestError("upload failed"),
+    )
+
+    with pytest.raises(RequestError, match="upload failed"):
+        await AsyncContentResource(transport).ingest_file("collection-1", path)
+
+    assert transport.upload_stream is not None and transport.upload_stream.closed
 
 
 @pytest.mark.asyncio
