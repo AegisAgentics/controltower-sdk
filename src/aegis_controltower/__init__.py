@@ -1,9 +1,10 @@
 """Public package exports for the Aegis ControlTower SDK."""
 
 from ._config import ClientConfig, RetryPolicy
-from ._transport import AsyncGraphQLTransport, GraphQLTransport
 from ._types import JsonValue
 from ._version import __version__
+from .async_client import AsyncControlTower
+from .client import ControlTower
 from .exceptions import (
     AuthenticationError,
     ConfigurationError,
@@ -17,18 +18,46 @@ from .exceptions import (
     ServerError,
     ValidationError,
 )
+from .models import (
+    Collection,
+    CollectionConnection,
+    CollectionReadiness,
+    CollectionStatus,
+    Content,
+    ContentConnection,
+    ContentResource,
+    ContentSearchType,
+    ContentStatus,
+    PageInfo,
+    PipelineRun,
+    PipelineRunStatus,
+    PipelineStageStatus,
+)
 
 __all__ = [
     "AuthenticationError",
-    "AsyncGraphQLTransport",
+    "AsyncControlTower",
     "ClientConfig",
+    "Collection",
+    "CollectionConnection",
+    "CollectionReadiness",
+    "CollectionStatus",
     "ConfigurationError",
+    "Content",
+    "ContentConnection",
     "ContentProcessingError",
+    "ContentResource",
+    "ContentSearchType",
+    "ContentStatus",
     "ControlTowerError",
+    "ControlTower",
     "JsonValue",
-    "GraphQLTransport",
     "NotFoundError",
+    "PageInfo",
     "PermissionDeniedError",
+    "PipelineRun",
+    "PipelineRunStatus",
+    "PipelineStageStatus",
     "PollingTimeoutError",
     "RateLimitError",
     "RequestError",

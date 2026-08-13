@@ -460,6 +460,24 @@ async def _aiter_stream(stream: BinaryIO) -> AsyncIterator[bytes]:
         yield chunk
 
 
+def _decode_upload_response(response: httpx.Response, request_id: str) -> dict[str, Any]:
+    try:
+        payload = response.json()
+    except ValueError:
+        raise RequestError(
+            "ControlTower returned a malformed upload response",
+            request_id=_response_request_id(response, request_id),
+            status_code=response.status_code,
+        ) from None
+    if not isinstance(payload, Mapping):
+        raise RequestError(
+            "ControlTower returned a malformed upload response",
+            request_id=_response_request_id(response, request_id),
+            status_code=response.status_code,
+        )
+    return dict(payload)
+
+
 class GraphQLTransport:
     """Synchronous HTTP transport for ControlTower GraphQL and uploads.
 
@@ -574,7 +592,7 @@ class GraphQLTransport:
         stream: BinaryIO,
         content_length: int,
         content_type: str,
-    ) -> None:
+    ) -> dict[str, Any]:
         """Stream raw file bytes to a delegated upload URL.
 
         Args:
@@ -583,6 +601,9 @@ class GraphQLTransport:
             stream: Binary stream read in bounded chunks.
             content_length: Exact byte length declared to the server.
             content_type: File MIME type.
+
+        Returns:
+            The staged-file metadata returned by the upload endpoint.
 
         Raises:
             ControlTowerError: If the upload request fails.
@@ -615,6 +636,7 @@ class GraphQLTransport:
                 details=None,
                 retry_after=_retry_after(response),
             )
+        return _decode_upload_response(response, request_id)
 
     def _graphql_headers(self, request_id: str) -> dict[str, str]:
         return {
@@ -755,7 +777,7 @@ class AsyncGraphQLTransport:
         stream: BinaryIO,
         content_length: int,
         content_type: str,
-    ) -> None:
+    ) -> dict[str, Any]:
         """Stream raw file bytes to a delegated upload URL asynchronously.
 
         Args:
@@ -764,6 +786,9 @@ class AsyncGraphQLTransport:
             stream: Binary stream read in bounded chunks.
             content_length: Exact byte length declared to the server.
             content_type: File MIME type.
+
+        Returns:
+            The staged-file metadata returned by the upload endpoint.
 
         Raises:
             ControlTowerError: If the upload request fails.
@@ -796,6 +821,7 @@ class AsyncGraphQLTransport:
                 details=None,
                 retry_after=_retry_after(response),
             )
+        return _decode_upload_response(response, request_id)
 
     def _graphql_headers(self, request_id: str) -> dict[str, str]:
         return {

@@ -9,10 +9,8 @@ import pytest
 import respx
 
 from aegis_controltower import (
-    AsyncGraphQLTransport,
     AuthenticationError,
     ClientConfig,
-    GraphQLTransport,
     RateLimitError,
     RequestError,
     RetryPolicy,
@@ -20,6 +18,7 @@ from aegis_controltower import (
     ValidationError,
     __version__,
 )
+from aegis_controltower._transport import AsyncGraphQLTransport, GraphQLTransport
 
 API_KEY = "aegis_sdk_transport_secret"
 ENDPOINT = "https://controltower.example/v1/sdk/graphql"
@@ -577,7 +576,19 @@ def test_sync_upload_streams_bounded_chunks_and_uses_delegated_token() -> None:
         assert request.headers["Content-Length"] == str(len(body))
         assert request.headers["Content-Type"] == "application/octet-stream"
         assert request.content == body
-        return httpx.Response(201)
+        return httpx.Response(
+            201,
+            json={
+                "status": "uploaded",
+                "code": "UPLOAD_COMPLETED",
+                "message": "Upload completed",
+                "fileRef": "aegis-object://bucket/upload-1",
+                "sha256": "sha256:" + "a" * 64,
+                "size": len(body),
+                "fileName": "payload.bin",
+                "mimeType": "application/octet-stream",
+            },
+        )
 
     respx.put("https://uploads.example/session-1").mock(side_effect=respond)
 
@@ -590,7 +601,16 @@ def test_sync_upload_streams_bounded_chunks_and_uses_delegated_token() -> None:
             "application/octet-stream",
         )
 
-    assert result is None
+    assert result == {
+        "status": "uploaded",
+        "code": "UPLOAD_COMPLETED",
+        "message": "Upload completed",
+        "fileRef": "aegis-object://bucket/upload-1",
+        "sha256": "sha256:" + "a" * 64,
+        "size": len(body),
+        "fileName": "payload.bin",
+        "mimeType": "application/octet-stream",
+    }
     assert len(stream.read_sizes) >= 3
     assert max(stream.read_sizes) <= 64 * 1024
 
@@ -777,12 +797,24 @@ async def test_async_upload_streams_bounded_chunks() -> None:
     async def respond(request: httpx.Request) -> httpx.Response:
         assert request.content == body
         assert request.headers["Authorization"] == "Bearer async-upload-token"
-        return httpx.Response(204)
+        return httpx.Response(
+            200,
+            json={
+                "status": "uploaded",
+                "code": "UPLOAD_COMPLETED",
+                "message": "Upload completed",
+                "fileRef": "aegis-object://bucket/upload-async",
+                "sha256": "sha256:" + "b" * 64,
+                "size": len(body),
+                "fileName": "payload.bin",
+                "mimeType": "application/octet-stream",
+            },
+        )
 
     respx.put("https://uploads.example/session-async").mock(side_effect=respond)
 
     async with AsyncGraphQLTransport(config()) as transport:
-        await transport.upload(
+        result = await transport.upload(
             "https://uploads.example/session-async",
             "async-upload-token",
             stream,
@@ -790,6 +822,7 @@ async def test_async_upload_streams_bounded_chunks() -> None:
             "application/octet-stream",
         )
 
+    assert result["fileRef"] == "aegis-object://bucket/upload-async"
     assert len(stream.read_sizes) >= 3
     assert max(stream.read_sizes) <= 64 * 1024
 

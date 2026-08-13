@@ -9,27 +9,28 @@ entire files in memory.
 - Python 3.10 or newer
 - An Aegis ControlTower SDK API key beginning with `aegis_sdk_`
 
-## Transport usage
+## Client usage
 
 Configuration reads `AEGIS_CONTROLTOWER_API_KEY` and optionally
 `AEGIS_CONTROLTOWER_BASE_URL`. Explicit constructor values take precedence.
 
 ```python
-from aegis_controltower import ClientConfig, GraphQLTransport
+from aegis_controltower import ControlTower
 
-config = ClientConfig()
-with GraphQLTransport(config) as transport:
-    identity = transport.execute(
-        "CurrentIdentity",
-        "query CurrentIdentity { me { userId organizationId keyId expiresAt } }",
-        {},
+with ControlTower() as client:
+    collection = client.collections.create(name="Engineering")
+    content = client.content.ingest_uri(
+        collection.id,
+        "https://example.com/architecture",
+        wait=True,
     )
 ```
 
-Use `AsyncGraphQLTransport` with `async with` and await its `execute` and `upload` methods.
-GraphQL failures raise typed `ControlTowerError` subclasses carrying safe request metadata. API
-keys, authorization values, and delegated upload tokens are redacted from exceptions and object
-representations.
+Use `AsyncControlTower` with `async with` and await its resource methods. The public client does not
+expose generic raw GraphQL execution. Collection operations are list, get, readiness, create, and
+update; collection archival remains portal-only. API failures raise typed `ControlTowerError`
+subclasses carrying safe request metadata. API keys, authorization values, and delegated upload
+tokens are redacted from exceptions and object representations.
 
 ## Development
 
