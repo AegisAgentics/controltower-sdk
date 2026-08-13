@@ -11,6 +11,10 @@ from ._transport import GraphQLTransport
 from .exceptions import RequestError
 from .resources.collections import CollectionsResource
 from .resources.content import ContentResource
+from .resources.groups import GroupsResource
+from .resources.members import MembersResource
+from .resources.retrieval import RetrievalResource
+from .resources.web import WebResource
 
 TimeoutValue = float | tuple[float, float, float, float] | httpx.Timeout
 
@@ -55,6 +59,10 @@ class ControlTower:
             self._transport,
             _ensure_open=self._ensure_open,
         )
+        self.retrieval = RetrievalResource(self._transport, _ensure_open=self._ensure_open)
+        self.web = WebResource(self._transport, _ensure_open=self._ensure_open)
+        self.members = MembersResource(self._transport, _ensure_open=self._ensure_open)
+        self.groups = GroupsResource(self._transport, _ensure_open=self._ensure_open)
 
     def __enter__(self) -> ControlTower:
         """Enter the synchronous client context.

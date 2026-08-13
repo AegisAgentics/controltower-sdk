@@ -11,6 +11,10 @@ from .client import TimeoutValue
 from .exceptions import RequestError
 from .resources.collections import AsyncCollectionsResource
 from .resources.content import AsyncContentResource
+from .resources.groups import AsyncGroupsResource
+from .resources.members import AsyncMembersResource
+from .resources.retrieval import AsyncRetrievalResource
+from .resources.web import AsyncWebResource
 
 
 class AsyncControlTower:
@@ -53,6 +57,10 @@ class AsyncControlTower:
             self._transport,
             _ensure_open=self._ensure_open,
         )
+        self.retrieval = AsyncRetrievalResource(self._transport, _ensure_open=self._ensure_open)
+        self.web = AsyncWebResource(self._transport, _ensure_open=self._ensure_open)
+        self.members = AsyncMembersResource(self._transport, _ensure_open=self._ensure_open)
+        self.groups = AsyncGroupsResource(self._transport, _ensure_open=self._ensure_open)
 
     async def __aenter__(self) -> AsyncControlTower:
         """Enter the asynchronous client context.

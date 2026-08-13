@@ -17,6 +17,9 @@ from .content import (
     PipelineRunStatus,
     PipelineStageStatus,
 )
+from .directory import Group, GroupConnection, Member, MemberConnection
+from .retrieval import RetrievalResult, SearchType
+from .web import WebSearchResponse, WebSearchResult
 
 __all__ = [
     "Collection",
@@ -28,8 +31,16 @@ __all__ = [
     "ContentResource",
     "ContentSearchType",
     "ContentStatus",
+    "Group",
+    "GroupConnection",
+    "Member",
+    "MemberConnection",
     "PageInfo",
     "PipelineRun",
     "PipelineRunStatus",
     "PipelineStageStatus",
+    "RetrievalResult",
+    "SearchType",
+    "WebSearchResponse",
+    "WebSearchResult",
 ]
