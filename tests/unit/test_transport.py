@@ -348,6 +348,36 @@ def test_ingestion_retry_rejects_nested_unrelated_idempotency_key() -> None:
 
 
 @respx.mock
+@pytest.mark.parametrize(
+    "query",
+    [
+        "mutation IngestText { ingestText(input: $input, input: $other) { accepted } }",
+        "mutation IngestText { ingestText(input: $input, malformed:) { accepted } }",
+    ],
+)
+def test_sync_ingestion_retry_rejects_duplicate_or_malformed_trailing_arguments(query: str) -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(503, json=graphql_error("SERVICE_UNAVAILABLE")),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    with GraphQLTransport(config(), sleep=lambda _: None) as transport:
+        with pytest.raises(ServerError):
+            transport.execute(
+                "IngestText",
+                query,
+                {
+                    "input": {"idempotencyKey": "stable-key"},
+                    "other": {"idempotencyKey": "other-key"},
+                },
+            )
+
+    assert route.call_count == 1
+
+
+@respx.mock
 def test_malformed_nested_selection_is_nonretryable() -> None:
     route = respx.post(ENDPOINT).mock(
         side_effect=[
@@ -391,6 +421,42 @@ async def test_async_ingestion_retry_rejects_nested_unrelated_idempotency_key() 
                         "url": "https://example.test",
                         "metadata": {"idempotencyKey": "unrelated-nested-key"},
                     }
+                },
+            )
+
+    assert route.call_count == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    "query",
+    [
+        "mutation IngestUri { ingestUri(input: $input, input: $other) { accepted } }",
+        "mutation IngestUri { ingestUri(input: $input, malformed:) { accepted } }",
+    ],
+)
+async def test_async_ingestion_retry_rejects_duplicate_or_malformed_trailing_arguments(
+    query: str,
+) -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(503, json=graphql_error("SERVICE_UNAVAILABLE")),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    async def sleep(_: float) -> None:
+        return None
+
+    async with AsyncGraphQLTransport(config(), sleep=sleep) as transport:
+        with pytest.raises(ServerError):
+            await transport.execute(
+                "IngestUri",
+                query,
+                {
+                    "input": {"idempotencyKey": "stable-key"},
+                    "other": {"idempotencyKey": "other-key"},
                 },
             )
 

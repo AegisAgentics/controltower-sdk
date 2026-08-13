@@ -137,31 +137,19 @@ def _skip_balanced(
 
 
 def _direct_input_variable(tokens: tuple[_Token, ...], start: int, end: int) -> str | None:
-    index = start + 1
-    while index < end - 1:
-        if tokens[index].kind != "name" or index + 1 >= end or tokens[index + 1].value != ":":
-            return None
-        argument_name = tokens[index].value
-        index += 2
-        if index >= end - 1:
-            return None
-        if argument_name == "input":
-            if index + 1 >= end or tokens[index].value != "$" or tokens[index + 1].kind != "name":
-                return None
-            variable_name = tokens[index + 1].value
-            index += 2
-            if index < end - 1 and tokens[index].kind != "name":
-                return None
-            return variable_name
-        if tokens[index].value in {"{", "[", "("}:
-            closing = {"{": "}", "[": "]", "(": ")"}[tokens[index].value]
-            skipped = _skip_balanced(tokens, index, tokens[index].value, closing)
-            if skipped is None:
-                return None
-            index = skipped
-        else:
-            index += 2 if tokens[index].value == "$" else 1
-    return None
+    arguments = tokens[start + 1 : end - 1]
+    if len(arguments) != 4:
+        return None
+    argument_name, colon, variable_marker, variable_name = arguments
+    if (
+        argument_name.kind != "name"
+        or argument_name.value != "input"
+        or colon.value != ":"
+        or variable_marker.value != "$"
+        or variable_name.kind != "name"
+    ):
+        return None
+    return variable_name.value
 
 
 def _skip_directives(tokens: tuple[_Token, ...], index: int) -> int | None:
