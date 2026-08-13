@@ -1,0 +1,148 @@
+"""Validated immutable SDK configuration."""
+
+from __future__ import annotations
+
+import math
+import os
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+)
+from pydantic import (
+    ValidationError as PydanticValidationError,
+)
+
+from .exceptions import ConfigurationError
+
+_DEFAULT_BASE_URL = "https://api.2.aegisagentics.com"
+_GRAPHQL_PATH = "/v1/sdk/graphql"
+
+
+class RetryPolicy(BaseModel):
+    """Bounded retry policy for transport-level transient failures."""
+
+    model_config = ConfigDict(frozen=True)
+
+    total_attempts: int = Field(default=3, ge=1)
+    initial_backoff: float = Field(default=0.5, gt=0)
+    max_backoff: float = Field(default=4.0, gt=0)
+
+    @field_validator("initial_backoff", "max_backoff")
+    @classmethod
+    def _finite_delay(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("retry delays must be finite")
+        return value
+
+    def delay_for_retry(self, retry_number: int, retry_after: float | None = None) -> float:
+        """Calculate the delay before a numbered retry.
+
+        Args:
+            retry_number: One-based retry number after the initial attempt.
+            retry_after: Optional server-specified minimum delay in seconds.
+
+        Returns:
+            The bounded exponential delay, raised to a server minimum when supplied.
+
+        Raises:
+            ValueError: If either argument is invalid.
+        """
+        if retry_number < 1:
+            raise ValueError("retry_number must be at least one")
+        delay = min(self.initial_backoff * (2 ** (retry_number - 1)), self.max_backoff)
+        if retry_after is None:
+            return float(delay)
+        if not math.isfinite(retry_after) or retry_after < 0:
+            raise ValueError("retry_after must be finite and non-negative")
+        return float(max(delay, retry_after))
+
+
+class ClientConfig(BaseModel):
+    """Immutable validated settings for ControlTower transports.
+
+    Constructor arguments take precedence over `AEGIS_CONTROLTOWER_API_KEY` and
+    `AEGIS_CONTROLTOWER_BASE_URL` environment variables.
+    """
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    api_key: SecretStr
+    base_url: str = _DEFAULT_BASE_URL
+    timeout: httpx.Timeout = Field(default_factory=lambda: httpx.Timeout(60.0, connect=10.0))
+    retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)
+
+    def __init__(self, **data: Any) -> None:
+        """Build validated settings from explicit values and the environment.
+
+        Args:
+            **data: Explicit configuration values.
+
+        Raises:
+            ConfigurationError: If a required or supplied value is invalid.
+        """
+        values = dict(data)
+        if "api_key" not in values:
+            values["api_key"] = os.environ.get("AEGIS_CONTROLTOWER_API_KEY")
+        if "base_url" not in values:
+            values["base_url"] = os.environ.get("AEGIS_CONTROLTOWER_BASE_URL", _DEFAULT_BASE_URL)
+        try:
+            super().__init__(**values)
+        except PydanticValidationError as exc:
+            messages = " ".join(str(error.get("msg", "")) for error in exc.errors())
+            if not values.get("api_key"):
+                message = "ControlTower API key is required and must begin with aegis_sdk_"
+            elif "aegis_sdk_" in messages:
+                message = "ControlTower API key must begin with aegis_sdk_"
+            elif "timeout" in messages.lower():
+                message = "ControlTower timeout phases must be finite and positive"
+            else:
+                message = "ControlTower client configuration is invalid"
+            raise ConfigurationError(message) from None
+
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def _validate_api_key(cls, value: Any) -> Any:
+        if isinstance(value, SecretStr):
+            raw_value = value.get_secret_value()
+        else:
+            raw_value = value
+        if not isinstance(raw_value, str) or not raw_value.startswith("aegis_sdk_"):
+            raise ValueError("API key must begin with aegis_sdk_")
+        return value
+
+    @field_validator("base_url", mode="before")
+    @classmethod
+    def _normalize_base_url(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("base URL must be a string")
+        normalized = value.strip().rstrip("/")
+        parsed = urlsplit(normalized)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("base URL must be an absolute HTTP(S) URL")
+        return normalized
+
+    @field_validator("timeout", mode="before")
+    @classmethod
+    def _validate_timeout(cls, value: Any) -> httpx.Timeout:
+        timeout = httpx.Timeout(float(value)) if isinstance(value, int | float) else value
+        if not isinstance(timeout, httpx.Timeout):
+            raise ValueError("timeout must be seconds or an httpx.Timeout")
+        phases = (timeout.connect, timeout.read, timeout.write, timeout.pool)
+        if any(phase is None or not math.isfinite(phase) or phase <= 0 for phase in phases):
+            raise ValueError("timeout phases must be finite and positive")
+        return timeout
+
+    @property
+    def endpoint(self) -> str:
+        """Return the normalized public v1 GraphQL endpoint."""
+        return f"{self.base_url}{_GRAPHQL_PATH}"
+
+
+__all__ = ["ClientConfig", "RetryPolicy"]
