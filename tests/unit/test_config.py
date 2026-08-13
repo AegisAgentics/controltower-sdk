@@ -49,16 +49,20 @@ def test_default_endpoint_and_timeout_phases_are_finite() -> None:
     config = ClientConfig(api_key="aegis_sdk_value")
 
     assert config.endpoint == "https://api.2.aegisagentics.com/v1/sdk/graphql"
-    assert isinstance(config.timeout, httpx.Timeout)
-    assert all(
-        value is not None and math.isfinite(value) and value > 0
-        for value in (
-            config.timeout.connect,
-            config.timeout.read,
-            config.timeout.write,
-            config.timeout.pool,
-        )
-    )
+    assert isinstance(config.timeout, tuple)
+    assert all(value is not None and math.isfinite(value) and value > 0 for value in config.timeout)
+
+
+def test_timeout_phases_cannot_be_mutated_after_configuration() -> None:
+    supplied_timeout = httpx.Timeout(60.0, connect=10.0)
+    config = ClientConfig(api_key="aegis_sdk_value", timeout=supplied_timeout)
+
+    supplied_timeout.read = float("inf")
+
+    assert config.timeout == (10.0, 60.0, 60.0, 60.0)
+    assert config.httpx_timeout.read == 60.0
+    with pytest.raises(TypeError):
+        config.timeout[0] = 1.0  # type: ignore[index]
 
 
 @pytest.mark.parametrize("timeout", [float("inf"), float("nan"), 0.0, -1.0])

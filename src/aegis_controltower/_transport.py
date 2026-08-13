@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import math
-import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, BinaryIO
@@ -23,7 +23,32 @@ _RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 _IDEMPOTENT_MUTATIONS = frozenset({"addGroupMember", "removeGroupMember"})
 _IDEMPOTENT_INGESTION_MUTATIONS = frozenset({"ingestText", "ingestUri", "ingestFileReference"})
 _CHUNK_SIZE = 64 * 1024
-_MUTATION_PATTERN = re.compile(r"^\s*(?:(?:#[^\n]*\n)\s*)*mutation\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class _Token:
+    """One lexed GraphQL token needed for conservative retry classification."""
+
+    kind: str
+    value: str
+
+
+@dataclass(frozen=True)
+class _RootField:
+    """A selected root field and its GraphQL variable references."""
+
+    name: str
+    variable_names: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _Operation:
+    """A named GraphQL operation parsed for retry eligibility."""
+
+    kind: str
+    name: str | None
+    root_fields: tuple[_RootField, ...]
+    has_fragment_selection: bool
 
 
 def _request_payload(
@@ -38,73 +63,211 @@ def _request_payload(
     }
 
 
-def _without_comments_and_strings(query: str) -> str:
-    sanitized = list(query)
+def _tokens(query: str) -> tuple[_Token, ...] | None:
+    tokens: list[_Token] = []
     index = 0
     while index < len(query):
-        if query[index] == "#":
+        character = query[index]
+        if character.isspace() or character == ",":
+            index += 1
+            continue
+        if character == "#":
             end = query.find("\n", index)
-            end = len(query) if end < 0 else end
-            sanitized[index:end] = " " * (end - index)
-            index = end
+            index = len(query) if end < 0 else end
             continue
         if query.startswith('"""', index):
             end = query.find('"""', index + 3)
-            end = len(query) - 3 if end < 0 else end
-            stop = min(len(query), end + 3)
-            sanitized[index:stop] = " " * (stop - index)
-            index = stop
+            if end < 0:
+                return None
+            tokens.append(_Token("string", query[index : end + 3]))
+            index = end + 3
             continue
-        if query[index] == '"':
+        if character == '"':
             cursor = index + 1
+            closed = False
             while cursor < len(query):
                 if query[cursor] == "\\":
                     cursor += 2
                     continue
-                cursor += 1
-                if query[cursor - 1] == '"':
+                if query[cursor] == '"':
+                    cursor += 1
+                    closed = True
                     break
-            sanitized[index:cursor] = " " * (cursor - index)
+                cursor += 1
+            if not closed:
+                return None
+            tokens.append(_Token("string", query[index:cursor]))
             index = cursor
             continue
-        index += 1
-    return "".join(sanitized)
-
-
-def _root_fields(query: str) -> frozenset[str]:
-    sanitized = _without_comments_and_strings(query)
-    fields: set[str] = set()
-    selection_depth = 0
-    parenthesis_depth = 0
-    started = False
-    index = 0
-    while index < len(sanitized):
-        character = sanitized[index]
-        if character == "(":
-            parenthesis_depth += 1
-        elif character == ")":
-            parenthesis_depth = max(0, parenthesis_depth - 1)
-        elif character == "{" and parenthesis_depth == 0:
-            selection_depth += 1
-            started = True
-        elif character == "}" and parenthesis_depth == 0 and started:
-            selection_depth -= 1
-            if selection_depth == 0:
-                break
-        elif (
-            started
-            and selection_depth == 1
-            and parenthesis_depth == 0
-            and (character.isalpha() or character == "_")
-        ):
+        if query.startswith("...", index):
+            tokens.append(_Token("punct", "..."))
+            index += 3
+            continue
+        if character.isalpha() or character == "_":
             end = index + 1
-            while end < len(sanitized) and (sanitized[end].isalnum() or sanitized[end] == "_"):
+            while end < len(query) and (query[end].isalnum() or query[end] == "_"):
                 end += 1
-            fields.add(sanitized[index:end])
+            tokens.append(_Token("name", query[index:end]))
             index = end
             continue
+        if character in "!$():=@[]{|}&":
+            tokens.append(_Token("punct", character))
+            index += 1
+            continue
+        return None
+    return tuple(tokens)
+
+
+def _skip_balanced(
+    tokens: tuple[_Token, ...], index: int, opening: str, closing: str
+) -> int | None:
+    if index >= len(tokens) or tokens[index].value != opening:
+        return None
+    depth = 1
+    index += 1
+    while index < len(tokens):
+        if tokens[index].value == opening:
+            depth += 1
+        elif tokens[index].value == closing:
+            depth -= 1
+            if depth == 0:
+                return index + 1
         index += 1
-    return frozenset(fields)
+    return None
+
+
+def _variables_in(tokens: tuple[_Token, ...], start: int, end: int) -> frozenset[str]:
+    return frozenset(
+        tokens[index + 1].value
+        for index in range(start, end - 1)
+        if tokens[index].value == "$" and tokens[index + 1].kind == "name"
+    )
+
+
+def _skip_directives(tokens: tuple[_Token, ...], index: int) -> int | None:
+    while index < len(tokens) and tokens[index].value == "@":
+        if index + 1 >= len(tokens) or tokens[index + 1].kind != "name":
+            return None
+        index += 2
+        if index < len(tokens) and tokens[index].value == "(":
+            skipped = _skip_balanced(tokens, index, "(", ")")
+            if skipped is None:
+                return None
+            index = skipped
+    return index
+
+
+def _parse_selection(
+    tokens: tuple[_Token, ...], index: int
+) -> tuple[tuple[_RootField, ...], bool, int] | None:
+    if index >= len(tokens) or tokens[index].value != "{":
+        return None
+    index += 1
+    fields: list[_RootField] = []
+    has_fragment_selection = False
+    while index < len(tokens):
+        token = tokens[index]
+        if token.value == "}":
+            return tuple(fields), has_fragment_selection, index + 1
+        if token.value == "...":
+            has_fragment_selection = True
+            index += 1
+            if index < len(tokens) and tokens[index].value == "on":
+                index += 1
+                if index >= len(tokens) or tokens[index].kind != "name":
+                    return None
+                index += 1
+            directives = _skip_directives(tokens, index)
+            if directives is None:
+                return None
+            index = directives
+            if index < len(tokens) and tokens[index].value == "{":
+                skipped = _skip_balanced(tokens, index, "{", "}")
+                if skipped is None:
+                    return None
+                index = skipped
+            continue
+        if token.kind != "name":
+            return None
+        field_name = token.value
+        index += 1
+        if index < len(tokens) and tokens[index].value == ":":
+            index += 1
+            if index >= len(tokens) or tokens[index].kind != "name":
+                return None
+            field_name = tokens[index].value
+            index += 1
+        variable_names: frozenset[str] = frozenset()
+        if index < len(tokens) and tokens[index].value == "(":
+            end = _skip_balanced(tokens, index, "(", ")")
+            if end is None:
+                return None
+            variable_names = _variables_in(tokens, index, end)
+            index = end
+        directives = _skip_directives(tokens, index)
+        if directives is None:
+            return None
+        index = directives
+        fields.append(_RootField(field_name, variable_names))
+        if index < len(tokens) and tokens[index].value == "{":
+            skipped = _skip_balanced(tokens, index, "{", "}")
+            if skipped is None:
+                return None
+            index = skipped
+    return None
+
+
+def _parse_operations(query: str) -> tuple[_Operation, ...] | None:
+    tokens = _tokens(query)
+    if tokens is None:
+        return None
+    operations: list[_Operation] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token.value == "fragment":
+            index += 1
+            if (
+                index + 1 >= len(tokens)
+                or tokens[index].kind != "name"
+                or tokens[index + 1].value != "on"
+            ):
+                return None
+            index += 2
+            if index >= len(tokens) or tokens[index].kind != "name":
+                return None
+            index += 1
+            directives = _skip_directives(tokens, index)
+            if directives is None:
+                return None
+            index = directives
+            skipped = _skip_balanced(tokens, index, "{", "}")
+            if skipped is None:
+                return None
+            index = skipped
+            continue
+        if token.value not in {"query", "mutation", "subscription"}:
+            return None
+        kind = token.value
+        index += 1
+        name: str | None = None
+        if index < len(tokens) and tokens[index].kind == "name":
+            name = tokens[index].value
+            index += 1
+        if index < len(tokens) and tokens[index].value == "(":
+            skipped = _skip_balanced(tokens, index, "(", ")")
+            if skipped is None:
+                return None
+            index = skipped
+        directives = _skip_directives(tokens, index)
+        if directives is None:
+            return None
+        selection = _parse_selection(tokens, directives)
+        if selection is None:
+            return None
+        root_fields, has_fragment_selection, index = selection
+        operations.append(_Operation(kind, name, root_fields, has_fragment_selection))
+    return tuple(operations)
 
 
 def _has_idempotency_key(value: JsonValue) -> bool:
@@ -119,16 +282,33 @@ def _has_idempotency_key(value: JsonValue) -> bool:
     return False
 
 
-def _may_retry(query: str, variables: Mapping[str, JsonValue]) -> bool:
-    sanitized = _without_comments_and_strings(query)
-    if _MUTATION_PATTERN.search(sanitized) is None:
+def _may_retry(operation_name: str, query: str, variables: Mapping[str, JsonValue]) -> bool:
+    operations = _parse_operations(query)
+    if operations is None:
+        return False
+    selected = [operation for operation in operations if operation.name == operation_name]
+    if len(selected) != 1:
+        return False
+    operation = selected[0]
+    if operation.kind == "query":
         return True
-    root_fields = _root_fields(sanitized)
-    if root_fields & _IDEMPOTENT_MUTATIONS:
-        return True
-    return bool(root_fields & _IDEMPOTENT_INGESTION_MUTATIONS) and any(
-        _has_idempotency_key(value) for value in variables.values()
-    )
+    if (
+        operation.kind != "mutation"
+        or operation.has_fragment_selection
+        or not operation.root_fields
+    ):
+        return False
+    for field in operation.root_fields:
+        if field.name in _IDEMPOTENT_MUTATIONS:
+            continue
+        if field.name not in _IDEMPOTENT_INGESTION_MUTATIONS:
+            return False
+        if not field.variable_names or not all(
+            name in variables and _has_idempotency_key(variables[name])
+            for name in field.variable_names
+        ):
+            return False
+    return True
 
 
 def _safe_float(value: Any) -> float | None:
@@ -302,7 +482,7 @@ class GraphQLTransport:
             request_id_factory: Injectable request identifier generator.
         """
         self._config = config
-        self._client = client or httpx.Client(timeout=config.timeout)
+        self._client = client or httpx.Client(timeout=config.httpx_timeout)
         self._sleep = sleep
         self._request_id_factory = request_id_factory
         self.last_request_id: str | None = None
@@ -339,7 +519,7 @@ class GraphQLTransport:
             ControlTowerError: If the request or operation fails.
         """
         request_id = self._request_id_factory()
-        may_retry = _may_retry(query, variables)
+        may_retry = _may_retry(operation_name, query, variables)
         headers = self._graphql_headers(request_id)
         payload = _request_payload(operation_name, query, variables)
         for attempt in range(1, self._config.retry_policy.total_attempts + 1):
@@ -348,20 +528,20 @@ class GraphQLTransport:
                     self._config.endpoint,
                     json=payload,
                     headers=headers,
-                    timeout=self._config.timeout,
+                    timeout=self._config.httpx_timeout,
                 )
-            except httpx.TimeoutException:
-                self.last_request_id = request_id
-                raise RequestError(
-                    "ControlTower request timed out", request_id=request_id
-                ) from None
-            except httpx.ConnectError:
+            except (httpx.ConnectError, httpx.ConnectTimeout):
                 if may_retry and attempt < self._config.retry_policy.total_attempts:
                     self._sleep(self._config.retry_policy.delay_for_retry(attempt))
                     continue
                 self.last_request_id = request_id
                 raise RequestError(
                     "Could not connect to ControlTower", request_id=request_id
+                ) from None
+            except httpx.TimeoutException:
+                self.last_request_id = request_id
+                raise RequestError(
+                    "ControlTower request timed out", request_id=request_id
                 ) from None
             except httpx.RequestError:
                 self.last_request_id = request_id
@@ -411,7 +591,7 @@ class GraphQLTransport:
                 url,
                 headers=self._upload_headers(token, request_id, content_length, content_type),
                 content=_iter_stream(stream),
-                timeout=self._config.timeout,
+                timeout=self._config.httpx_timeout,
             )
         except httpx.TimeoutException:
             self.last_request_id = request_id
@@ -483,7 +663,7 @@ class AsyncGraphQLTransport:
             request_id_factory: Injectable request identifier generator.
         """
         self._config = config
-        self._client = client or httpx.AsyncClient(timeout=config.timeout)
+        self._client = client or httpx.AsyncClient(timeout=config.httpx_timeout)
         self._sleep = sleep
         self._request_id_factory = request_id_factory
         self.last_request_id: str | None = None
@@ -520,7 +700,7 @@ class AsyncGraphQLTransport:
             ControlTowerError: If the request or operation fails.
         """
         request_id = self._request_id_factory()
-        may_retry = _may_retry(query, variables)
+        may_retry = _may_retry(operation_name, query, variables)
         headers = self._graphql_headers(request_id)
         payload = _request_payload(operation_name, query, variables)
         for attempt in range(1, self._config.retry_policy.total_attempts + 1):
@@ -529,20 +709,20 @@ class AsyncGraphQLTransport:
                     self._config.endpoint,
                     json=payload,
                     headers=headers,
-                    timeout=self._config.timeout,
+                    timeout=self._config.httpx_timeout,
                 )
-            except httpx.TimeoutException:
-                self.last_request_id = request_id
-                raise RequestError(
-                    "ControlTower request timed out", request_id=request_id
-                ) from None
-            except httpx.ConnectError:
+            except (httpx.ConnectError, httpx.ConnectTimeout):
                 if may_retry and attempt < self._config.retry_policy.total_attempts:
                     await self._sleep(self._config.retry_policy.delay_for_retry(attempt))
                     continue
                 self.last_request_id = request_id
                 raise RequestError(
                     "Could not connect to ControlTower", request_id=request_id
+                ) from None
+            except httpx.TimeoutException:
+                self.last_request_id = request_id
+                raise RequestError(
+                    "ControlTower request timed out", request_id=request_id
                 ) from None
             except httpx.RequestError:
                 self.last_request_id = request_id
@@ -592,7 +772,7 @@ class AsyncGraphQLTransport:
                 url,
                 headers=self._upload_headers(token, request_id, content_length, content_type),
                 content=_aiter_stream(stream),
-                timeout=self._config.timeout,
+                timeout=self._config.httpx_timeout,
             )
         except httpx.TimeoutException:
             self.last_request_id = request_id

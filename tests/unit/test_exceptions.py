@@ -35,7 +35,14 @@ from aegis_controltower.exceptions import (
         ("METHOD_NOT_ALLOWED", RequestError),
         ("SERVICE_UNAVAILABLE", ServerError),
         ("INTERNAL_SERVER_ERROR", ServerError),
+        ("RETRIEVAL_PROVIDER_NOT_CONFIGURED", ServerError),
+        ("RETRIEVAL_PROVIDER_MISMATCH", ServerError),
         ("RETRIEVAL_PROVIDER_UNAVAILABLE", ServerError),
+        ("RETRIEVAL_PROJECTIONS_REQUIRED", ServerError),
+        ("VECTOR_RETRIEVAL_UNAVAILABLE", ServerError),
+        ("KEYWORD_RETRIEVAL_UNAVAILABLE", ServerError),
+        ("OBSERVABLE_RETRIEVAL_UNAVAILABLE", ServerError),
+        ("FACT_RETRIEVAL_UNAVAILABLE", ServerError),
     ],
 )
 def test_stable_server_codes_map_to_exception_hierarchy(

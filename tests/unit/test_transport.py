@@ -213,6 +213,29 @@ def test_connection_failure_is_retried_for_query() -> None:
 
 
 @respx.mock
+def test_connection_timeout_is_retried_for_query_but_read_timeout_is_not() -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.ConnectTimeout("connection establishment timed out"),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    with GraphQLTransport(config(), sleep=lambda _: None) as transport:
+        assert transport.execute("Me", "query Me { me { userId } }", {}) == SUCCESS["data"]
+
+    assert route.call_count == 2
+
+    respx.reset()
+    read_route = respx.post(ENDPOINT).mock(side_effect=httpx.ReadTimeout("read timed out"))
+    with GraphQLTransport(config(), sleep=lambda _: None) as transport:
+        with pytest.raises(RequestError, match="timed out"):
+            transport.execute("Me", "query Me { me { userId } }", {})
+
+    assert read_route.call_count == 1
+
+
+@respx.mock
 def test_non_idempotent_mutation_does_not_retry() -> None:
     route = respx.post(ENDPOINT).mock(
         return_value=httpx.Response(503, json=graphql_error("SERVICE_UNAVAILABLE"))
@@ -296,6 +319,74 @@ def test_ingestion_mutation_retries_only_with_stable_idempotency_key() -> None:
 
     assert result == {"ingestText": {"accepted": True}}
     assert route.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("operation_name", "query", "variables", "expected_calls"),
+    [
+        (
+            "SafeMembership",
+            "mutation SafeMembership { alias: addGroupMember(input: $input) @skip(if: false) }",
+            {"input": {"groupId": "group-1", "memberUserId": "user-1"}},
+            2,
+        ),
+        (
+            "UnsafeMixed",
+            "mutation UnsafeMixed { addGroupMember(input: $input) "
+            "createCollection(input: $new) { id } }",
+            {"input": {"groupId": "group-1", "memberUserId": "user-1"}, "new": {"name": "x"}},
+            1,
+        ),
+        (
+            "UnsafeFragment",
+            "mutation UnsafeFragment { ...MembershipFields } "
+            "fragment MembershipFields on Mutation { addGroupMember(input: $input) }",
+            {"input": {"groupId": "group-1", "memberUserId": "user-1"}},
+            1,
+        ),
+        (
+            "SafeMembership",
+            "query ReadOnly { me { userId } } "
+            "mutation SafeMembership { addGroupMember(input: $input) }",
+            {"input": {"groupId": "group-1", "memberUserId": "user-1"}},
+            2,
+        ),
+        (
+            "MissingOperation",
+            "mutation SafeMembership { addGroupMember(input: $input) }",
+            {"input": {"groupId": "group-1", "memberUserId": "user-1"}},
+            1,
+        ),
+        (
+            "IngestText",
+            "mutation IngestText { ingestText(input: $input) { accepted } }",
+            {"input": {"collectionId": "collection-1", "text": "body", "idempotencyKey": ""}},
+            1,
+        ),
+    ],
+)
+@respx.mock
+def test_sync_retry_classifier_selects_only_the_exact_safe_operation(
+    operation_name: str,
+    query: str,
+    variables: dict[str, Any],
+    expected_calls: int,
+) -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(503, json=graphql_error("SERVICE_UNAVAILABLE")),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    with GraphQLTransport(config(), sleep=lambda _: None) as transport:
+        if expected_calls == 1:
+            with pytest.raises(ServerError):
+                transport.execute(operation_name, query, variables)
+        else:
+            assert transport.execute(operation_name, query, variables) == SUCCESS["data"]
+
+    assert route.call_count == expected_calls
 
 
 @respx.mock
@@ -423,6 +514,104 @@ async def test_async_transport_retries_and_maps_partial_graphql_errors() -> None
     assert route.call_count == 2
     assert delays == [0.5]
     assert raised.value.request_id == "async-error"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operation_name", "query", "variables", "expected_calls"),
+    [
+        (
+            "SafeMembership",
+            "mutation SafeMembership { alias: removeGroupMember(input: $input) "
+            "@include(if: true) }",
+            {"input": {"groupId": "group-1", "memberUserId": "user-1"}},
+            2,
+        ),
+        (
+            "UnsafeMixed",
+            "mutation UnsafeMixed { removeGroupMember(input: $input) deleteGroup(input: $delete) }",
+            {"input": {"groupId": "group-1", "memberUserId": "user-1"}, "delete": {"id": "g"}},
+            1,
+        ),
+        (
+            "UnsafeFragment",
+            "mutation UnsafeFragment { ... on Mutation { removeGroupMember(input: $input) } }",
+            {"input": {"groupId": "group-1", "memberUserId": "user-1"}},
+            1,
+        ),
+        (
+            "SelectedQuery",
+            "mutation Dangerous { createCollection(input: $new) { id } } "
+            "query SelectedQuery { me { userId } }",
+            {"new": {"name": "x"}},
+            2,
+        ),
+        (
+            "IngestUri",
+            "mutation IngestUri { ingestUri(input: $input) { accepted } }",
+            {
+                "input": {
+                    "collectionId": "collection-1",
+                    "url": "https://example.test",
+                    "idempotencyKey": "stable",
+                }
+            },
+            2,
+        ),
+    ],
+)
+@respx.mock
+async def test_async_retry_classifier_selects_only_the_exact_safe_operation(
+    operation_name: str,
+    query: str,
+    variables: dict[str, Any],
+    expected_calls: int,
+) -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(503, json=graphql_error("SERVICE_UNAVAILABLE")),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    async def sleep(_: float) -> None:
+        return None
+
+    async with AsyncGraphQLTransport(config(), sleep=sleep) as transport:
+        if expected_calls == 1:
+            with pytest.raises(ServerError):
+                await transport.execute(operation_name, query, variables)
+        else:
+            assert await transport.execute(operation_name, query, variables) == SUCCESS["data"]
+
+    assert route.call_count == expected_calls
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_async_connect_timeout_retries_but_read_timeout_is_terminal() -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.ConnectTimeout("connection establishment timed out"),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    async def sleep(_: float) -> None:
+        return None
+
+    async with AsyncGraphQLTransport(config(), sleep=sleep) as transport:
+        assert await transport.execute("Me", "query Me { me { userId } }", {}) == SUCCESS["data"]
+
+    assert route.call_count == 2
+
+    respx.reset()
+    read_route = respx.post(ENDPOINT).mock(side_effect=httpx.ReadTimeout("read timed out"))
+    async with AsyncGraphQLTransport(config(), sleep=sleep) as transport:
+        with pytest.raises(RequestError, match="timed out"):
+            await transport.execute("Me", "query Me { me { userId } }", {})
+
+    assert read_route.call_count == 1
 
 
 @pytest.mark.asyncio

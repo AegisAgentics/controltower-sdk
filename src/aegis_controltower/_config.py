@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -75,7 +75,7 @@ class ClientConfig(BaseModel):
 
     api_key: SecretStr
     base_url: str = _DEFAULT_BASE_URL
-    timeout: httpx.Timeout = Field(default_factory=lambda: httpx.Timeout(60.0, connect=10.0))
+    timeout: tuple[float, float, float, float] = (10.0, 60.0, 60.0, 60.0)
     retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)
 
     def __init__(self, **data: Any) -> None:
@@ -130,14 +130,27 @@ class ClientConfig(BaseModel):
 
     @field_validator("timeout", mode="before")
     @classmethod
-    def _validate_timeout(cls, value: Any) -> httpx.Timeout:
-        timeout = httpx.Timeout(float(value)) if isinstance(value, int | float) else value
-        if not isinstance(timeout, httpx.Timeout):
-            raise ValueError("timeout must be seconds or an httpx.Timeout")
-        phases = (timeout.connect, timeout.read, timeout.write, timeout.pool)
+    def _validate_timeout(cls, value: Any) -> tuple[float, float, float, float]:
+        if isinstance(value, int | float):
+            timeout = httpx.Timeout(float(value))
+            phases = (timeout.connect, timeout.read, timeout.write, timeout.pool)
+        elif isinstance(value, httpx.Timeout):
+            phases = (value.connect, value.read, value.write, value.pool)
+        elif isinstance(value, tuple | list) and len(value) == 4:
+            phases = tuple(value)
+        else:
+            raise ValueError("timeout must be seconds, an httpx.Timeout, or four phase values")
         if any(phase is None or not math.isfinite(phase) or phase <= 0 for phase in phases):
             raise ValueError("timeout phases must be finite and positive")
-        return timeout
+        finite_phases = cast(tuple[float, float, float, float], phases)
+        connect, read, write, pool = finite_phases
+        return float(connect), float(read), float(write), float(pool)
+
+    @property
+    def httpx_timeout(self) -> httpx.Timeout:
+        """Build a fresh mutable HTTPX timeout from immutable configuration phases."""
+        connect, read, write, pool = self.timeout
+        return httpx.Timeout(connect=connect, read=read, write=write, pool=pool)
 
     @property
     def endpoint(self) -> str:
