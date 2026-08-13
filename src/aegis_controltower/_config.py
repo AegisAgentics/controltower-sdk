@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Any, cast
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -140,10 +140,15 @@ class ClientConfig(BaseModel):
             phases = tuple(value)
         else:
             raise ValueError("timeout must be seconds, an httpx.Timeout, or four phase values")
-        if any(phase is None or not math.isfinite(phase) or phase <= 0 for phase in phases):
-            raise ValueError("timeout phases must be finite and positive")
-        finite_phases = cast(tuple[float, float, float, float], phases)
-        connect, read, write, pool = finite_phases
+        normalized: list[float] = []
+        for phase in phases:
+            if isinstance(phase, bool) or not isinstance(phase, int | float):
+                raise ValueError("timeout phases must be finite and positive")
+            normalized_phase = float(phase)
+            if not math.isfinite(normalized_phase) or normalized_phase <= 0:
+                raise ValueError("timeout phases must be finite and positive")
+            normalized.append(normalized_phase)
+        connect, read, write, pool = normalized
         return float(connect), float(read), float(write), float(pool)
 
     @property

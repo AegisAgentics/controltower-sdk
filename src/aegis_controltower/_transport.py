@@ -38,7 +38,7 @@ class _RootField:
     """A selected root field and its GraphQL variable references."""
 
     name: str
-    variable_names: frozenset[str]
+    input_variable: str | None
 
 
 @dataclass(frozen=True)
@@ -136,12 +136,32 @@ def _skip_balanced(
     return None
 
 
-def _variables_in(tokens: tuple[_Token, ...], start: int, end: int) -> frozenset[str]:
-    return frozenset(
-        tokens[index + 1].value
-        for index in range(start, end - 1)
-        if tokens[index].value == "$" and tokens[index + 1].kind == "name"
-    )
+def _direct_input_variable(tokens: tuple[_Token, ...], start: int, end: int) -> str | None:
+    index = start + 1
+    while index < end - 1:
+        if tokens[index].kind != "name" or index + 1 >= end or tokens[index + 1].value != ":":
+            return None
+        argument_name = tokens[index].value
+        index += 2
+        if index >= end - 1:
+            return None
+        if argument_name == "input":
+            if index + 1 >= end or tokens[index].value != "$" or tokens[index + 1].kind != "name":
+                return None
+            variable_name = tokens[index + 1].value
+            index += 2
+            if index < end - 1 and tokens[index].kind != "name":
+                return None
+            return variable_name
+        if tokens[index].value in {"{", "[", "("}:
+            closing = {"{": "}", "[": "]", "(": ")"}[tokens[index].value]
+            skipped = _skip_balanced(tokens, index, tokens[index].value, closing)
+            if skipped is None:
+                return None
+            index = skipped
+        else:
+            index += 2 if tokens[index].value == "$" else 1
+    return None
 
 
 def _skip_directives(tokens: tuple[_Token, ...], index: int) -> int | None:
@@ -197,23 +217,23 @@ def _parse_selection(
                 return None
             field_name = tokens[index].value
             index += 1
-        variable_names: frozenset[str] = frozenset()
+        input_variable: str | None = None
         if index < len(tokens) and tokens[index].value == "(":
             end = _skip_balanced(tokens, index, "(", ")")
             if end is None:
                 return None
-            variable_names = _variables_in(tokens, index, end)
+            input_variable = _direct_input_variable(tokens, index, end)
             index = end
         directives = _skip_directives(tokens, index)
         if directives is None:
             return None
         index = directives
-        fields.append(_RootField(field_name, variable_names))
+        fields.append(_RootField(field_name, input_variable))
         if index < len(tokens) and tokens[index].value == "{":
-            skipped = _skip_balanced(tokens, index, "{", "}")
-            if skipped is None:
+            nested_selection = _parse_selection(tokens, index)
+            if nested_selection is None:
                 return None
-            index = skipped
+            index = nested_selection[2]
     return None
 
 
@@ -270,16 +290,11 @@ def _parse_operations(query: str) -> tuple[_Operation, ...] | None:
     return tuple(operations)
 
 
-def _has_idempotency_key(value: JsonValue) -> bool:
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            if key == "idempotencyKey" and isinstance(item, str) and bool(item.strip()):
-                return True
-            if _has_idempotency_key(item):
-                return True
-    elif isinstance(value, list):
-        return any(_has_idempotency_key(item) for item in value)
-    return False
+def _has_top_level_idempotency_key(value: JsonValue) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    idempotency_key = value.get("idempotencyKey")
+    return isinstance(idempotency_key, str) and bool(idempotency_key.strip())
 
 
 def _may_retry(operation_name: str, query: str, variables: Mapping[str, JsonValue]) -> bool:
@@ -303,10 +318,9 @@ def _may_retry(operation_name: str, query: str, variables: Mapping[str, JsonValu
             continue
         if field.name not in _IDEMPOTENT_INGESTION_MUTATIONS:
             return False
-        if not field.variable_names or not all(
-            name in variables and _has_idempotency_key(variables[name])
-            for name in field.variable_names
-        ):
+        if field.input_variable is None or field.input_variable not in variables:
+            return False
+        if not _has_top_level_idempotency_key(variables[field.input_variable]):
             return False
     return True
 

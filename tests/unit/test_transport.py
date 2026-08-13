@@ -321,6 +321,82 @@ def test_ingestion_mutation_retries_only_with_stable_idempotency_key() -> None:
     assert route.call_count == 2
 
 
+@respx.mock
+def test_ingestion_retry_rejects_nested_unrelated_idempotency_key() -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(503, json=graphql_error("SERVICE_UNAVAILABLE")),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    with GraphQLTransport(config(), sleep=lambda _: None) as transport:
+        with pytest.raises(ServerError):
+            transport.execute(
+                "IngestText",
+                "mutation IngestText { ingestText(input: $input) { accepted } }",
+                {
+                    "input": {
+                        "collectionId": "collection-1",
+                        "text": "body",
+                        "metadata": {"idempotencyKey": "unrelated-nested-key"},
+                    }
+                },
+            )
+
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_malformed_nested_selection_is_nonretryable() -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(503, json=graphql_error("SERVICE_UNAVAILABLE")),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    with GraphQLTransport(config(), sleep=lambda _: None) as transport:
+        with pytest.raises(ServerError):
+            transport.execute(
+                "IngestText",
+                "mutation IngestText { ingestText(input: $input) { accepted::status } }",
+                {"input": {"idempotencyKey": "stable-key"}},
+            )
+
+    assert route.call_count == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_async_ingestion_retry_rejects_nested_unrelated_idempotency_key() -> None:
+    route = respx.post(ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(503, json=graphql_error("SERVICE_UNAVAILABLE")),
+            httpx.Response(200, json=SUCCESS),
+        ]
+    )
+
+    async def sleep(_: float) -> None:
+        return None
+
+    async with AsyncGraphQLTransport(config(), sleep=sleep) as transport:
+        with pytest.raises(ServerError):
+            await transport.execute(
+                "IngestUri",
+                "mutation IngestUri { ingestUri(input: $input) { accepted } }",
+                {
+                    "input": {
+                        "collectionId": "collection-1",
+                        "url": "https://example.test",
+                        "metadata": {"idempotencyKey": "unrelated-nested-key"},
+                    }
+                },
+            )
+
+    assert route.call_count == 1
+
+
 @pytest.mark.parametrize(
     ("operation_name", "query", "variables", "expected_calls"),
     [
