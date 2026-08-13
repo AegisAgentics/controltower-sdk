@@ -347,7 +347,7 @@ class ContentResource:
             PollingTimeoutError: If the client-side polling deadline expires.
             ControlTowerError: If an API request fails.
 
-        Example:
+        Examples:
             ```python
             from aegis_controltower import ControlTower
 
@@ -398,7 +398,7 @@ class ContentResource:
             PollingTimeoutError: If the client-side polling deadline expires.
             ControlTowerError: If an API request fails.
 
-        Example:
+        Examples:
             ```python
             from aegis_controltower import ControlTower
 
@@ -448,7 +448,7 @@ class ContentResource:
             PollingTimeoutError: If the client-side polling deadline expires.
             ControlTowerError: If an API request fails.
 
-        Example:
+        Examples:
             ```python
             from aegis_controltower import ControlTower
 
@@ -565,7 +565,7 @@ class ContentResource:
             PollingTimeoutError: If the monotonic deadline expires.
             ControlTowerError: If a status request fails.
 
-        Example:
+        Examples:
             ```python
             from aegis_controltower import ControlTower
 
@@ -799,7 +799,7 @@ class AsyncContentResource:
             PollingTimeoutError: If the client-side polling deadline expires.
             ControlTowerError: If an API request fails.
 
-        Example:
+        Examples:
             ```python
             from aegis_controltower import AsyncControlTower
 
@@ -854,7 +854,7 @@ class AsyncContentResource:
             PollingTimeoutError: If the client-side polling deadline expires.
             ControlTowerError: If an API request fails.
 
-        Example:
+        Examples:
             ```python
             from aegis_controltower import AsyncControlTower
 
@@ -906,7 +906,7 @@ class AsyncContentResource:
             PollingTimeoutError: If the client-side polling deadline expires.
             ControlTowerError: If an API request fails.
 
-        Example:
+        Examples:
             ```python
             from aegis_controltower import AsyncControlTower
 
@@ -1026,7 +1026,7 @@ class AsyncContentResource:
             PollingTimeoutError: If the monotonic deadline expires.
             ControlTowerError: If a status request fails.
 
-        Example:
+        Examples:
             ```python
             from aegis_controltower import AsyncControlTower
 

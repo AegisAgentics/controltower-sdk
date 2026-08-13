@@ -4,17 +4,51 @@ from __future__ import annotations
 
 import aegis_controltower as sdk
 
+EXPECTED_PUBLIC_NAMESPACE = {
+    "AuthenticationError",
+    "AsyncControlTower",
+    "ClientConfig",
+    "Collection",
+    "CollectionConnection",
+    "CollectionReadiness",
+    "CollectionStatus",
+    "ConfigurationError",
+    "Content",
+    "ContentConnection",
+    "ContentProcessingError",
+    "ContentResource",
+    "ContentSearchType",
+    "ContentStatus",
+    "ControlTower",
+    "ControlTowerError",
+    "Group",
+    "GroupConnection",
+    "JsonValue",
+    "Member",
+    "MemberConnection",
+    "NotFoundError",
+    "PageInfo",
+    "PermissionDeniedError",
+    "PipelineRun",
+    "PipelineRunStatus",
+    "PipelineStageStatus",
+    "PollingTimeoutError",
+    "RateLimitError",
+    "RequestError",
+    "RetryPolicy",
+    "RetrievalResult",
+    "SearchType",
+    "ServerError",
+    "ValidationError",
+    "WebSearchResponse",
+    "WebSearchResult",
+    "__version__",
+}
 
-def test_public_namespace_exports_typed_clients_models_and_exceptions() -> None:
+
+def test_public_namespace_exports_exactly_the_typed_sdk_contract() -> None:
     """Keep the documented top-level public namespace stable."""
-    assert {
-        "ControlTower",
-        "AsyncControlTower",
-        "SearchType",
-        "RetrievalResult",
-        "Group",
-        "Member",
-    } <= set(sdk.__all__)
+    assert set(sdk.__all__) == EXPECTED_PUBLIC_NAMESPACE
     assert not hasattr(sdk.ControlTower, "execute")
     assert not hasattr(sdk.AsyncControlTower, "execute")
 

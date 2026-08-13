@@ -153,13 +153,21 @@ class ClientConfig(BaseModel):
 
     @property
     def httpx_timeout(self) -> httpx.Timeout:
-        """Build a fresh mutable HTTPX timeout from immutable configuration phases."""
+        """Build a fresh mutable HTTPX timeout from immutable configuration phases.
+
+        Returns:
+            A new HTTPX timeout with this configuration's phase values.
+        """
         connect, read, write, pool = self.timeout
         return httpx.Timeout(connect=connect, read=read, write=write, pool=pool)
 
     @property
     def endpoint(self) -> str:
-        """Return the normalized public v1 GraphQL endpoint."""
+        """Return the normalized public v1 GraphQL endpoint.
+
+        Returns:
+            The fully-qualified SDK GraphQL endpoint URL.
+        """
         return f"{self.base_url}{_GRAPHQL_PATH}"
 
 

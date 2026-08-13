@@ -196,7 +196,7 @@ class AsyncGroupsResource:
     ) -> GroupConnection:
         """List visible groups asynchronously.
 
-        Args: limit: Page size. after: Opaque cursor. search: Group filter. status: Status filter.
+        Args: limit: Page size from 1 through 100. after: Opaque cursor. search: Optional group filter. status: Optional status filter.
         Returns: A typed group connection.
         Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
         """
@@ -209,7 +209,7 @@ class AsyncGroupsResource:
     async def create(self, name: str, description: str | None = None) -> Group:
         """Create an organization group asynchronously.
 
-        Args: name: Group name. description: Optional group description.
+        Args: name: Non-empty group name. description: Optional group description.
         Returns: The created group.
         Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
         """
@@ -229,7 +229,7 @@ class AsyncGroupsResource:
     ) -> Group:
         """Update supplied group fields asynchronously.
 
-        Args: group_id: Group identifier. name: Replacement name. description: Replacement description.
+        Args: group_id: Group identifier. name: Optional replacement name. description: Optional replacement description.
         Returns: The updated group.
         Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
         """
@@ -248,7 +248,7 @@ class AsyncGroupsResource:
         """Delete a group asynchronously.
 
         Args: group_id: Group identifier.
-        Returns: Whether deletion was accepted.
+        Returns: Whether the server accepted the idempotent deletion.
         Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
         """
         self._ensure_open()
@@ -265,8 +265,8 @@ class AsyncGroupsResource:
     async def add_member(self, group_id: str, member_user_id: str) -> bool:
         """Add a member to a group asynchronously.
 
-        Args: group_id: Group identifier. member_user_id: Member identifier.
-        Returns: Whether membership was accepted.
+        Args: group_id: Group identifier. member_user_id: Active organization member identifier.
+        Returns: Whether the server accepted the idempotent membership change.
         Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
         """
         self._ensure_open()
@@ -283,8 +283,8 @@ class AsyncGroupsResource:
     async def remove_member(self, group_id: str, member_user_id: str) -> bool:
         """Remove a member from a group asynchronously.
 
-        Args: group_id: Group identifier. member_user_id: Member identifier.
-        Returns: Whether membership removal was accepted.
+        Args: group_id: Group identifier. member_user_id: Active organization member identifier.
+        Returns: Whether the server accepted the idempotent membership change.
         Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
         """
         self._ensure_open()

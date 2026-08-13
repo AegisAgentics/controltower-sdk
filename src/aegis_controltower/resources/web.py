@@ -63,7 +63,7 @@ class WebResource:
             pydantic.ValidationError: If arguments are invalid.
             ControlTowerError: If the request fails.
 
-        Example:
+        Examples:
             `client.web.search("collection-id", "control evidence")`.
         """
         self._ensure_open()
@@ -97,7 +97,7 @@ class AsyncWebResource:
             pydantic.ValidationError: If arguments are invalid.
             ControlTowerError: If the request fails.
 
-        Example:
+        Examples:
             `await client.web.search("collection-id", "control evidence")`.
         """
         self._ensure_open()

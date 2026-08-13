@@ -86,7 +86,7 @@ class RetrievalResource:
             pydantic.ValidationError: If arguments are invalid.
             ControlTowerError: If the request fails.
 
-        Example:
+        Examples:
             `client.retrieval.sources("security controls")`.
         """
         self._ensure_open()
@@ -126,7 +126,7 @@ class RetrievalResource:
             pydantic.ValidationError: If arguments are invalid.
             ControlTowerError: If the request fails.
 
-        Example:
+        Examples:
             `client.retrieval.observables("suspicious hosts")`.
         """
         self._ensure_open()
@@ -170,7 +170,7 @@ class RetrievalResource:
             pydantic.ValidationError: If arguments are invalid.
             ControlTowerError: If the request fails.
 
-        Example:
+        Examples:
             `client.retrieval.facts("software dependencies")`.
         """
         self._ensure_open()
@@ -207,10 +207,22 @@ class AsyncRetrievalResource:
     ) -> RetrievalResult:
         """Retrieve relevant source passages asynchronously.
 
-        Args: query: Search text; collection_ids: Authorized collection scope; content_ids: Authorized content scope; search_type: Search strategy; limit: Result count.
-        Returns: A typed source retrieval result.
-        Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
-        Example: `await client.retrieval.sources("security controls")`.
+        Args:
+            query: Search text, up to 4,096 characters.
+            collection_ids: Optional authorized collection scope.
+            content_ids: Optional authorized content scope.
+            search_type: Semantic, keyword, or hybrid strategy.
+            limit: Result count from 1 through 50.
+
+        Returns:
+            A typed source retrieval result.
+
+        Raises:
+            pydantic.ValidationError: If arguments are invalid.
+            ControlTowerError: If the request fails.
+
+        Examples:
+            `await client.retrieval.sources("security controls")`.
         """
         self._ensure_open()
         request = SourcesRequest(
@@ -235,10 +247,22 @@ class AsyncRetrievalResource:
     ) -> RetrievalResult:
         """Retrieve normalized observables asynchronously.
 
-        Args: query: Search text; collection_ids: Authorized collection scope; content_ids: Authorized content scope; observable_types: Type filter; limit: Result count.
-        Returns: A typed observable retrieval result.
-        Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
-        Example: `await client.retrieval.observables("suspicious hosts")`.
+        Args:
+            query: Search text, up to 4,096 characters.
+            collection_ids: Optional authorized collection scope.
+            content_ids: Optional authorized content scope.
+            observable_types: Optional observable type filter.
+            limit: Result count from 1 through 50.
+
+        Returns:
+            A typed observable retrieval result.
+
+        Raises:
+            pydantic.ValidationError: If arguments are invalid.
+            ControlTowerError: If the request fails.
+
+        Examples:
+            `await client.retrieval.observables("suspicious hosts")`.
         """
         self._ensure_open()
         request = ObservablesRequest(
@@ -266,10 +290,23 @@ class AsyncRetrievalResource:
     ) -> RetrievalResult:
         """Retrieve cited facts asynchronously.
 
-        Args: query: Search text; collection_ids: Authorized collection scope; content_ids: Authorized content scope; observable_id: Observable filter; predicate: Predicate filter; limit: Result count.
-        Returns: A typed fact retrieval result.
-        Raises: pydantic.ValidationError: If arguments are invalid. ControlTowerError: If the request fails.
-        Example: `await client.retrieval.facts("software dependencies")`.
+        Args:
+            query: Search text, up to 4,096 characters.
+            collection_ids: Optional authorized collection scope.
+            content_ids: Optional authorized content scope.
+            observable_id: Optional observable identifier filter.
+            predicate: Optional predicate filter.
+            limit: Result count from 1 through 50.
+
+        Returns:
+            A typed fact retrieval result.
+
+        Raises:
+            pydantic.ValidationError: If arguments are invalid.
+            ControlTowerError: If the request fails.
+
+        Examples:
+            `await client.retrieval.facts("software dependencies")`.
         """
         self._ensure_open()
         request = FactsRequest(

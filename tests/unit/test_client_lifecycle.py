@@ -177,5 +177,5 @@ def test_primary_ingestion_docstrings_publish_complete_safe_usage_contract() -> 
             assert "Args:" in docstring
             assert "Returns:" in docstring
             assert "Raises:" in docstring
-            assert "Example:" in docstring
+            assert "Examples:" in docstring
             assert "aegis_sdk_" not in docstring
