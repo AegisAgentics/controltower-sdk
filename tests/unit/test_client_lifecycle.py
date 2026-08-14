@@ -101,7 +101,17 @@ def async_client(
 
 
 def test_client_constructors_expose_only_documented_configuration() -> None:
-    expected = ["self", "api_key", "base_url", "timeout", "retry_policy"]
+    expected = [
+        "self",
+        "api_key",
+        "agent_api_key",
+        "base_url",
+        "gateway_url",
+        "connector_transport",
+        "mcp_transport",
+        "timeout",
+        "retry_policy",
+    ]
 
     assert list(inspect.signature(ControlTower.__init__).parameters) == expected
     assert list(inspect.signature(AsyncControlTower.__init__).parameters) == expected

@@ -12,17 +12,26 @@ EXPECTED_PUBLIC_NAMESPACE = {
     "CollectionConnection",
     "CollectionReadiness",
     "CollectionStatus",
+    "CalendarEvent",
+    "CalendarEventsPage",
+    "CartaInvestmentsPage",
+    "ConnectorResult",
     "ConfigurationError",
+    "ConfirmationRequiredError",
     "Content",
     "ContentConnection",
     "ContentProcessingError",
     "ContentResource",
     "ContentSearchType",
     "ContentStatus",
+    "DropboxFileContent",
+    "DropboxFolderPage",
     "ControlTower",
     "ControlTowerError",
     "Group",
     "GroupConnection",
+    "GranolaNote",
+    "GranolaNotesPage",
     "JsonValue",
     "Member",
     "MemberConnection",
@@ -39,6 +48,7 @@ EXPECTED_PUBLIC_NAMESPACE = {
     "RetrievalResult",
     "SearchType",
     "ServerError",
+    "UnsupportedTransportError",
     "ValidationError",
     "WebSearchResponse",
     "WebSearchResult",
@@ -53,7 +63,7 @@ def test_public_namespace_exports_exactly_the_typed_sdk_contract() -> None:
     assert not hasattr(sdk.AsyncControlTower, "execute")
 
 
-def test_clients_expose_exactly_six_resource_namespaces() -> None:
+def test_clients_expose_only_documented_typed_resource_namespaces() -> None:
     """Prevent accidental exposure of the raw HTTP transport."""
     client = object.__new__(sdk.ControlTower)
     client._transport = object()  # type: ignore[attr-defined]
@@ -66,5 +76,11 @@ def test_clients_expose_exactly_six_resource_namespaces() -> None:
         "web",
         "members",
         "groups",
+        "gmail",
+        "google_drive",
+        "google_calendar",
+        "dropbox",
+        "granola",
+        "carta",
     }
     client.close()

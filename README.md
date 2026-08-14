@@ -31,6 +31,37 @@ export AEGIS_CONTROLTOWER_BASE_URL='https://api.example.com'  # optional when us
 Explicit constructor values take precedence over `AEGIS_CONTROLTOWER_API_KEY` and
 `AEGIS_CONTROLTOWER_BASE_URL`.
 
+## Governed provider connectors
+
+Provider resources use the agent-key gateway by default. Configure a separate agent key; it is
+only sent as a bearer credential to the configured ControlTower gateway, never to a provider
+runtime or a provider API.
+
+```shell
+export AEGIS_CONTROLTOWER_AGENT_API_KEY='agk_replace_with_your_agent_key'
+export AEGIS_CONTROLTOWER_GATEWAY_URL='https://gateway.example.com'  # optional
+```
+
+The typed resources are `gmail`, `google_drive`, `google_calendar`, `dropbox`, `granola`, and
+`carta`. They expose only fixed canonical operations rather than arbitrary provider URLs,
+credentials, headers, GraphQL, or capability execution.
+
+```python
+from aegis_controltower import ControlTower
+
+with ControlTower() as client:
+    events = client.google_calendar.list_events(
+        "connector_calendar_1", calendar_id="primary", max_results=20
+    )
+    notes = client.granola.list_notes("connector_granola_1", limit=25)
+    investments = client.carta.list_investments("connector_carta_1", page_size=20)
+```
+
+Each typed operation accepts `transport="proxy" | "mcp"`. Resolution is per-operation,
+resource `with_transport(...)`, client configuration, `AEGIS_CONNECTOR_TRANSPORT`, then `proxy`.
+There is never a fallback between routes. Selecting MCP requires an explicit MCP adapter at client
+construction; the SDK does not treat a provider endpoint or provider credential as an MCP adapter.
+
 ## Synchronous client
 
 ```python

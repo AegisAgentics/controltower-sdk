@@ -17,7 +17,7 @@ import httpx
 from ._config import ClientConfig
 from ._types import JsonValue
 from ._version import __version__
-from .exceptions import ControlTowerError, RequestError, _exception_from_error
+from .exceptions import ConfigurationError, ControlTowerError, RequestError, _exception_from_error
 
 _RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 _IDEMPOTENT_MUTATIONS = frozenset({"addGroupMember", "removeGroupMember"})
@@ -639,6 +639,8 @@ class GraphQLTransport:
         return _decode_upload_response(response, request_id)
 
     def _graphql_headers(self, request_id: str) -> dict[str, str]:
+        if self._config.api_key is None:
+            raise ConfigurationError("ControlTower API key is required for GraphQL operations")
         return {
             "Accept": "application/json",
             "Authorization": f"Bearer {self._config.api_key.get_secret_value()}",
@@ -824,6 +826,8 @@ class AsyncGraphQLTransport:
         return _decode_upload_response(response, request_id)
 
     def _graphql_headers(self, request_id: str) -> dict[str, str]:
+        if self._config.api_key is None:
+            raise ConfigurationError("ControlTower API key is required for GraphQL operations")
         return {
             "Accept": "application/json",
             "Authorization": f"Bearer {self._config.api_key.get_secret_value()}",

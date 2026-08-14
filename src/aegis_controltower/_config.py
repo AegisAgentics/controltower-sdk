@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -23,6 +23,7 @@ from .exceptions import ConfigurationError
 
 _DEFAULT_BASE_URL = "https://api.2.aegisagentics.com"
 _GRAPHQL_PATH = "/v1/sdk/graphql"
+_CONNECTOR_TRANSPORTS = frozenset({"proxy", "mcp"})
 
 
 class RetryPolicy(BaseModel):
@@ -73,8 +74,11 @@ class ClientConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
-    api_key: SecretStr
+    api_key: SecretStr | None = None
+    agent_api_key: SecretStr | None = None
     base_url: str = _DEFAULT_BASE_URL
+    gateway_url: str = _DEFAULT_BASE_URL
+    connector_transport: Literal["proxy", "mcp"] = "proxy"
     timeout: tuple[float, float, float, float] = (10.0, 60.0, 60.0, 60.0)
     retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)
 
@@ -90,21 +94,33 @@ class ClientConfig(BaseModel):
         values = dict(data)
         if "api_key" not in values:
             values["api_key"] = os.environ.get("AEGIS_CONTROLTOWER_API_KEY")
+        if "agent_api_key" not in values:
+            values["agent_api_key"] = os.environ.get("AEGIS_CONTROLTOWER_AGENT_API_KEY")
         if "base_url" not in values:
             values["base_url"] = os.environ.get("AEGIS_CONTROLTOWER_BASE_URL", _DEFAULT_BASE_URL)
+        if "gateway_url" not in values:
+            values["gateway_url"] = os.environ.get(
+                "AEGIS_CONTROLTOWER_GATEWAY_URL", values["base_url"]
+            )
+        if "connector_transport" not in values:
+            values["connector_transport"] = os.environ.get("AEGIS_CONNECTOR_TRANSPORT", "proxy")
         try:
             super().__init__(**values)
         except PydanticValidationError as exc:
             messages = " ".join(str(error.get("msg", "")) for error in exc.errors())
-            if not values.get("api_key"):
-                message = "ControlTower API key is required and must begin with aegis_sdk_"
+            if "connector transport" in messages.lower():
+                message = "ControlTower connector transport must be proxy or mcp"
             elif "aegis_sdk_" in messages:
                 message = "ControlTower API key must begin with aegis_sdk_"
+            elif "agk_" in messages:
+                message = "ControlTower agent API key must begin with agk_"
             elif "timeout" in messages.lower():
                 message = "ControlTower timeout phases must be finite and positive"
             else:
                 message = "ControlTower client configuration is invalid"
             raise ConfigurationError(message) from None
+        if self.api_key is None and self.agent_api_key is None:
+            raise ConfigurationError("ControlTower API key or agent API key is required")
 
     @field_validator("api_key", mode="before")
     @classmethod
@@ -113,8 +129,23 @@ class ClientConfig(BaseModel):
             raw_value = value.get_secret_value()
         else:
             raw_value = value
+        if raw_value is None:
+            return None
         if not isinstance(raw_value, str) or not raw_value.startswith("aegis_sdk_"):
             raise ValueError("API key must begin with aegis_sdk_")
+        return value
+
+    @field_validator("agent_api_key", mode="before")
+    @classmethod
+    def _validate_agent_api_key(cls, value: Any) -> Any:
+        if isinstance(value, SecretStr):
+            raw_value = value.get_secret_value()
+        else:
+            raw_value = value
+        if raw_value is None:
+            return None
+        if not isinstance(raw_value, str) or not raw_value.startswith("agk_"):
+            raise ValueError("agent API key must begin with agk_")
         return value
 
     @field_validator("base_url", mode="before")
@@ -127,6 +158,18 @@ class ClientConfig(BaseModel):
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("base URL must be an absolute HTTP(S) URL")
         return normalized
+
+    @field_validator("gateway_url", mode="before")
+    @classmethod
+    def _normalize_gateway_url(cls, value: Any) -> str:
+        return cls._normalize_base_url(value)
+
+    @field_validator("connector_transport", mode="before")
+    @classmethod
+    def _validate_connector_transport(cls, value: Any) -> str:
+        if not isinstance(value, str) or value not in _CONNECTOR_TRANSPORTS:
+            raise ValueError("connector transport must be proxy or mcp")
+        return value
 
     @field_validator("timeout", mode="before")
     @classmethod
@@ -169,6 +212,15 @@ class ClientConfig(BaseModel):
             The fully-qualified SDK GraphQL endpoint URL.
         """
         return f"{self.base_url}{_GRAPHQL_PATH}"
+
+    @property
+    def connector_gateway_endpoint(self) -> str:
+        """Return the normalized governed connector gateway origin.
+
+        Returns:
+            The absolute connector-gateway origin without a trailing slash.
+        """
+        return self.gateway_url
 
 
 __all__ = ["ClientConfig", "RetryPolicy"]

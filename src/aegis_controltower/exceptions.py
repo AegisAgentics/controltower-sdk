@@ -12,6 +12,7 @@ _MESSAGE_PATTERNS = (
     re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[^\s,;}]+"),
     re.compile(r"(?i)(bearer\s+)[^\s,;}]+"),
     re.compile(r"aegis_sdk_[A-Za-z0-9_-]+"),
+    re.compile(r"agk_[A-Za-z0-9_-]+"),
     re.compile(r"(?i)(upload[ _-]?token\s*[=:]?\s*)[^\s,;}]+"),
 )
 
@@ -101,6 +102,28 @@ class ConfigurationError(ControlTowerError):
 
 class RequestError(ControlTowerError):
     """Raised when a request cannot be sent or accepted."""
+
+
+class ConfirmationRequiredError(RequestError):
+    """Raised when a governed write awaits an existing audit confirmation."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        operation_id: str | None = None,
+        confirmation_policy: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(message, **kwargs)
+        self.operation_id = _redact_text(operation_id) if operation_id is not None else None
+        self.confirmation_policy = (
+            _redact_text(confirmation_policy) if confirmation_policy is not None else None
+        )
+
+
+class UnsupportedTransportError(RequestError):
+    """Raised when the selected governed connector transport is unavailable."""
 
 
 class AuthenticationError(ControlTowerError):
@@ -213,5 +236,6 @@ __all__ = [
     "RateLimitError",
     "RequestError",
     "ServerError",
+    "UnsupportedTransportError",
     "ValidationError",
 ]
