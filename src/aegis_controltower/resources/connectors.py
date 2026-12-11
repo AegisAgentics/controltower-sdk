@@ -445,9 +445,7 @@ class GoogleDriveResource(_SyncConnectorResource):
         transport: ConnectorTransportMode | None = None,
     ) -> ConnectorResult:
         """Export a known Workspace file through the fixed governed capability."""
-        request = DriveExportFileRequest(
-            fileId=file_id, mimeType=mime_type, maxBytes=max_bytes
-        )
+        request = DriveExportFileRequest(fileId=file_id, mimeType=mime_type, maxBytes=max_bytes)
         return ConnectorResult(
             data=self._call(
                 "google_drive.export_file",
@@ -622,9 +620,7 @@ class AsyncGoogleDriveResource(_AsyncConnectorResource):
         transport: ConnectorTransportMode | None = None,
     ) -> ConnectorResult:
         """Export a known Workspace file through the fixed governed capability."""
-        request = DriveExportFileRequest(
-            fileId=file_id, mimeType=mime_type, maxBytes=max_bytes
-        )
+        request = DriveExportFileRequest(fileId=file_id, mimeType=mime_type, maxBytes=max_bytes)
         return ConnectorResult(
             data=await self._call(
                 "google_drive.export_file",
@@ -797,9 +793,7 @@ class GoogleCalendarResource(_SyncConnectorResource):
         aegis_correlation: Mapping[str, JsonValue] | None = None,
     ) -> CalendarCalendarsPage:
         """List scoped calendars through the fixed governed capability."""
-        request = CalendarListCalendarsRequest(
-            pageToken=page_token, maxResults=max_results
-        )
+        request = CalendarListCalendarsRequest(pageToken=page_token, maxResults=max_results)
         return CalendarCalendarsPage.model_validate(
             self._call(
                 "google_calendar.list_calendars",
@@ -916,9 +910,7 @@ class AsyncGoogleCalendarResource(_AsyncConnectorResource):
         aegis_correlation: Mapping[str, JsonValue] | None = None,
     ) -> CalendarCalendarsPage:
         """List scoped calendars through the fixed governed capability."""
-        request = CalendarListCalendarsRequest(
-            pageToken=page_token, maxResults=max_results
-        )
+        request = CalendarListCalendarsRequest(pageToken=page_token, maxResults=max_results)
         return CalendarCalendarsPage.model_validate(
             await self._call(
                 "google_calendar.list_calendars",

@@ -146,35 +146,61 @@ def test_google_calendar_and_drive_fmbot_methods_use_only_fixed_proxy_capabiliti
 def test_drive_taxonomy_methods_are_fixed_and_confirm_only_with_an_explicit_token() -> None:
     ensure = respx.post(
         f"{GATEWAY_URL}/v1/agent/tools/google_drive.ensure_fmbot_taxonomy_label/execute"
-    ).mock(return_value=httpx.Response(200, json={"success": True, "result": {
-        "status": "ok", "labelId": "label_1", "fieldIds": {}, "choiceIds": {},
-        "published": True, "state": "PUBLISHED"
-    }}))
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "status": "ok",
+                    "labelId": "label_1",
+                    "fieldIds": {},
+                    "choiceIds": {},
+                    "published": True,
+                    "state": "PUBLISHED",
+                },
+            },
+        )
+    )
     status = respx.post(
         f"{GATEWAY_URL}/v1/agent/tools/google_drive.get_fmbot_taxonomy_label_status/execute"
-    ).mock(return_value=httpx.Response(200, json={"success": True, "result": {
-        "status": "ok", "labelId": "label_1", "fieldIds": {}, "choiceIds": {},
-        "published": True, "state": "PUBLISHED"
-    }}))
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "status": "ok",
+                    "labelId": "label_1",
+                    "fieldIds": {},
+                    "choiceIds": {},
+                    "published": True,
+                    "state": "PUBLISHED",
+                },
+            },
+        )
+    )
 
     with sdk.ControlTower(agent_api_key=AGENT_KEY, gateway_url=GATEWAY_URL) as client:
         client.google_drive.ensure_fmbot_taxonomy_label("connector_drive_1")
         client.google_drive.get_fmbot_taxonomy_label_status("connector_drive_1")
 
     assert json.loads(ensure.calls.last.request.content) == {
-        "connectorId": "connector_drive_1", "arguments": {}
+        "connectorId": "connector_drive_1",
+        "arguments": {},
     }
     assert json.loads(status.calls.last.request.content) == {
-        "connectorId": "connector_drive_1", "arguments": {}
+        "connectorId": "connector_drive_1",
+        "arguments": {},
     }
 
 
 @respx.mock
 def test_fixed_governed_writes_forward_only_an_explicit_confirmation_retry_token() -> None:
     """Each FMbot write supports a fixed retry envelope without a generic executor."""
-    gmail = respx.post(
-        f"{GATEWAY_URL}/v1/agent/tools/gmail.modify_email_labels/execute"
-    ).mock(return_value=httpx.Response(200, json={"success": True, "result": {"status": "ok"}}))
+    gmail = respx.post(f"{GATEWAY_URL}/v1/agent/tools/gmail.modify_email_labels/execute").mock(
+        return_value=httpx.Response(200, json={"success": True, "result": {"status": "ok"}})
+    )
     drive = respx.post(
         f"{GATEWAY_URL}/v1/agent/tools/google_drive.update_file_labels/execute"
     ).mock(return_value=httpx.Response(200, json={"success": True, "result": {"status": "ok"}}))
@@ -194,12 +220,19 @@ def test_fixed_governed_writes_forward_only_an_explicit_confirmation_retry_token
             confirmation_token="ctok_one",
         )
         client.google_drive.update_file_labels(
-            "connector_drive_1", "file_1", [{"labelId": "label_1"}],
-            confirmation_summary="Apply a label.", confirmation_token="ctok_two"
+            "connector_drive_1",
+            "file_1",
+            [{"labelId": "label_1"}],
+            confirmation_summary="Apply a label.",
+            confirmation_token="ctok_two",
         )
         client.google_calendar.patch_event_private_properties(
-            "connector_calendar_1", "primary", "evt_1", {"fmbot.stage": "indexed"},
-            confirmation_summary="Record indexing state.", confirmation_token="ctok_three"
+            "connector_calendar_1",
+            "primary",
+            "evt_1",
+            {"fmbot.stage": "indexed"},
+            confirmation_summary="Record indexing state.",
+            confirmation_token="ctok_three",
         )
 
     for route, token in ((gmail, "ctok_one"), (drive, "ctok_two"), (calendar, "ctok_three")):
@@ -213,9 +246,9 @@ def test_fixed_governed_writes_forward_only_an_explicit_confirmation_retry_token
 @respx.mock
 async def test_async_fixed_governed_writes_match_confirmation_retry_contract() -> None:
     """Async writes use the same fixed confirmation retry envelope as sync writes."""
-    gmail = respx.post(
-        f"{GATEWAY_URL}/v1/agent/tools/gmail.modify_email_labels/execute"
-    ).mock(return_value=httpx.Response(200, json={"success": True, "result": {"status": "ok"}}))
+    gmail = respx.post(f"{GATEWAY_URL}/v1/agent/tools/gmail.modify_email_labels/execute").mock(
+        return_value=httpx.Response(200, json={"success": True, "result": {"status": "ok"}})
+    )
     drive = respx.post(
         f"{GATEWAY_URL}/v1/agent/tools/google_drive.update_file_labels/execute"
     ).mock(return_value=httpx.Response(200, json={"success": True, "result": {"status": "ok"}}))
@@ -235,12 +268,19 @@ async def test_async_fixed_governed_writes_match_confirmation_retry_contract() -
             confirmation_token="ctok_one",
         )
         await client.google_drive.update_file_labels(
-            "connector_drive_1", "file_1", [{"labelId": "label_1"}],
-            confirmation_summary="Apply a label.", confirmation_token="ctok_two"
+            "connector_drive_1",
+            "file_1",
+            [{"labelId": "label_1"}],
+            confirmation_summary="Apply a label.",
+            confirmation_token="ctok_two",
         )
         await client.google_calendar.patch_event_private_properties(
-            "connector_calendar_1", "primary", "evt_1", {"fmbot.stage": "indexed"},
-            confirmation_summary="Record indexing state.", confirmation_token="ctok_three"
+            "connector_calendar_1",
+            "primary",
+            "evt_1",
+            {"fmbot.stage": "indexed"},
+            confirmation_summary="Record indexing state.",
+            confirmation_token="ctok_three",
         )
 
     for route, token in ((gmail, "ctok_one"), (drive, "ctok_two"), (calendar, "ctok_three")):
@@ -267,8 +307,11 @@ def test_confirmation_required_response_is_a_safe_typed_exception() -> None:
     with sdk.ControlTower(agent_api_key=AGENT_KEY, gateway_url=GATEWAY_URL) as client:
         with pytest.raises(sdk.ConfirmationRequiredError) as raised:
             client.google_calendar.patch_event_private_properties(
-                "connector_calendar_1", "primary", "evt_1", {"fmbot.stage": "indexed"},
-                confirmation_summary="Record indexing state."
+                "connector_calendar_1",
+                "primary",
+                "evt_1",
+                {"fmbot.stage": "indexed"},
+                confirmation_summary="Record indexing state.",
             )
 
     assert raised.value.operation_id == "operation_1"
@@ -279,9 +322,7 @@ def test_confirmation_required_response_is_a_safe_typed_exception() -> None:
 
 @respx.mock
 def test_calendar_get_event_is_fixed_and_sanitized_for_export() -> None:
-    sync_route = respx.post(
-        f"{GATEWAY_URL}/v1/agent/tools/google_calendar.get_event/execute"
-    ).mock(
+    sync_route = respx.post(f"{GATEWAY_URL}/v1/agent/tools/google_calendar.get_event/execute").mock(
         return_value=httpx.Response(
             200,
             json={
@@ -304,9 +345,7 @@ def test_calendar_get_event_is_fixed_and_sanitized_for_export() -> None:
 @pytest.mark.asyncio
 @respx.mock
 async def test_async_calendar_get_event_matches_sync_contract() -> None:
-    route = respx.post(
-        f"{GATEWAY_URL}/v1/agent/tools/google_calendar.get_event/execute"
-    ).mock(
+    route = respx.post(f"{GATEWAY_URL}/v1/agent/tools/google_calendar.get_event/execute").mock(
         return_value=httpx.Response(
             200,
             json={"success": True, "result": {"event": {"eventId": "evt_1"}}},
@@ -314,9 +353,7 @@ async def test_async_calendar_get_event_matches_sync_contract() -> None:
     )
 
     async with sdk.AsyncControlTower(agent_api_key=AGENT_KEY, gateway_url=GATEWAY_URL) as client:
-        result = await client.google_calendar.get_event(
-            "connector_calendar_1", "primary", "evt_1"
-        )
+        result = await client.google_calendar.get_event("connector_calendar_1", "primary", "evt_1")
 
     assert result.event_id == "evt_1"
     assert json.loads(route.calls.last.request.content) == {
