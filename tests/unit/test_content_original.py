@@ -199,14 +199,20 @@ class _OriginalResponseStream(httpx.SyncByteStream, httpx.AsyncByteStream):
     ],
 )
 async def test_original_rejects_encoded_response_before_body(
-    async_client, encoding, status, error, code,
+    async_client,
+    encoding,
+    status,
+    error,
+    code,
 ) -> None:
     stream = _OriginalResponseStream(gzip.compress(_result(b"exact").content))
-    route = respx.post(ROUTE).mock(return_value=httpx.Response(
-        status,
-        headers={"Content-Type": "application/json", "Content-Encoding": encoding},
-        stream=stream,
-    ))
+    route = respx.post(ROUTE).mock(
+        return_value=httpx.Response(
+            status,
+            headers={"Content-Type": "application/json", "Content-Encoding": encoding},
+            stream=stream,
+        )
+    )
 
     with pytest.raises(error) as exc:
         if async_client:
@@ -226,15 +232,18 @@ async def test_original_rejects_encoded_response_before_body(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("async_client", [False, True], ids=["sync", "async"])
 async def test_original_normalizes_json_recursion_error(
-    async_client: bool, monkeypatch: pytest.MonkeyPatch,
+    async_client: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     wire = b'{"success": true}'
     stream = _OriginalResponseStream(wire)
-    route = respx.post(ROUTE).mock(return_value=httpx.Response(
-        200,
-        headers={"Content-Type": "application/json", "Content-Encoding": "identity"},
-        stream=stream,
-    ))
+    route = respx.post(ROUTE).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"Content-Type": "application/json", "Content-Encoding": "identity"},
+            stream=stream,
+        )
+    )
 
     def fail_to_decode(body: bytearray) -> None:
         assert isinstance(body, bytearray)
@@ -290,6 +299,7 @@ async def test_original_maximum_range_fits_the_bounded_transport(async_client) -
     assert len(streams) == 1
     assert streams[0].chunks_read > 1 and streams[0].closed
 
+
 @respx.mock
 @pytest.mark.parametrize(
     "result",
@@ -308,3 +318,123 @@ def test_original_rejects_malformed_or_oversized_success(result) -> None:
         with pytest.raises(sdk.RequestError) as exc:
             list(c.content.iter_original(*IDENTITY))
     assert exc.value.code == "ORIGINAL_UNAVAILABLE"
+
+
+@respx.mock
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_client", [False, True])
+@pytest.mark.parametrize("offset,length", [(3, 4), (8, 10), (10, 1), (0, 262144)])
+async def test_public_single_range(async_client: bool, offset: int, length: int) -> None:
+    data = b"0123456789" if length != 262144 else b"x" * 262144
+    offsets: list[int] = []
+    route = respx.post(ROUTE).mock(side_effect=_serve(data, offsets))
+    if async_client:
+        async with sdk.AsyncControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+            result = await client.content.original_range(*IDENTITY, offset=offset, length=length)
+    else:
+        with sdk.ControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+            result = client.content.original_range(*IDENTITY, offset=offset, length=length)
+    assert isinstance(result, sdk.ContentOriginalRange)
+    assert result.descriptor.source_revision == IDENTITY[-1]
+    assert result.offset == offset
+    assert result.data == data[offset : offset + length]
+    assert result.eof is (offset + len(result.data) == len(data))
+    assert offsets == [offset] and route.call_count == 1
+
+
+@respx.mock
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_client", [False, True])
+@pytest.mark.parametrize(
+    "offset,length", [(-1, 1), (True, 1), (0, 0), (0, True), (0, 262145), (2**31, 1)]
+)
+async def test_public_single_range_invalid_input(
+    async_client: bool, offset: int, length: int
+) -> None:
+    route = respx.post(ROUTE).mock(side_effect=_serve(b"data", []))
+    with pytest.raises(sdk.RequestError) as error:
+        if async_client:
+            async with sdk.AsyncControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+                await client.content.original_range(*IDENTITY, offset=offset, length=length)
+        else:
+            with sdk.ControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+                client.content.original_range(*IDENTITY, offset=offset, length=length)
+    assert error.value.code == "ORIGINAL_INVALID_INPUT"
+    assert route.call_count == 0
+
+
+@respx.mock
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_client", [False, True])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"sourceRevision": "other"},
+        {"offset": 0},
+        {"sizeBytes": -1},
+        {"dataBase64": "!!!"},
+        {"eof": True},
+        {"dataBase64": "YWJj"},
+    ],
+)
+async def test_public_single_range_rejects_malformed(async_client: bool, changes: dict) -> None:
+    respx.post(ROUTE).mock(
+        return_value=_result(
+            b"0123456789", **{"offset": 3, "dataBase64": "MzQ1Ng==", "eof": False, **changes}
+        )
+    )
+    with pytest.raises(sdk.RequestError) as error:
+        if async_client:
+            async with sdk.AsyncControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+                await client.content.original_range(*IDENTITY, offset=3, length=4)
+        else:
+            with sdk.ControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+                client.content.original_range(*IDENTITY, offset=3, length=4)
+    assert error.value.code == "ORIGINAL_UNAVAILABLE"
+
+
+@respx.mock
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_client", [False, True])
+async def test_single_range_auth_denied(async_client: bool) -> None:
+    route = respx.post(ROUTE).mock(return_value=httpx.Response(401, json={"detail": "denied"}))
+    with pytest.raises(sdk.AuthenticationError) as error:
+        if async_client:
+            async with sdk.AsyncControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+                await client.content.original_range(*IDENTITY, offset=0, length=4)
+        else:
+            with sdk.ControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+                client.content.original_range(*IDENTITY, offset=0, length=4)
+    assert error.value.code == "ORIGINAL_AUTH_REQUIRED"
+    assert route.call_count == 1
+
+
+@respx.mock
+@pytest.mark.parametrize("data", [b"", b"whole file"])
+def test_single_range_full_object_verifies_hash(data: bytes) -> None:
+    respx.post(ROUTE).mock(
+        return_value=_result(
+            data, offset=0, dataBase64=base64.b64encode(data).decode(), eof=True, sha256="0" * 64
+        )
+    )
+    with sdk.ControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+        with pytest.raises(sdk.RequestError) as error:
+            client.content.original_range(*IDENTITY, offset=0, length=262144)
+    assert error.value.code == "ORIGINAL_UNAVAILABLE"
+
+
+@respx.mock
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_client", [False, True])
+async def test_single_range_empty_original(async_client: bool) -> None:
+    route = respx.post(ROUTE).mock(side_effect=_serve(b"", []))
+    if async_client:
+        async with sdk.AsyncControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+            result = await client.content.original_range(*IDENTITY, offset=0, length=1)
+    else:
+        with sdk.ControlTower(agent_api_key=KEY, gateway_url=GATEWAY) as client:
+            result = client.content.original_range(*IDENTITY, offset=0, length=1)
+    assert result.data == b"" and result.eof is True
+    assert result.descriptor.size_bytes == 0
+    assert result.descriptor.sha256 == hashlib.sha256(b"").hexdigest()
+    assert route.call_count == 1

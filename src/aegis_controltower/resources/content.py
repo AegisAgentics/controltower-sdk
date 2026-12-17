@@ -28,6 +28,7 @@ from ..models.content import (
     ContentConnection,
     ContentIdRequest,
     ContentOriginal,
+    ContentOriginalRange,
     ContentResourceRequest,
     ContentSearchType,
     ContentStatus,
@@ -70,7 +71,9 @@ from ._content_original import (
     check_chunk_size,
     original_arguments,
     original_descriptor,
+    original_range,
     original_transport_error,
+    range_arguments,
 )
 
 _CHUNK_SIZE = 64 * 1024
@@ -320,6 +323,47 @@ class ContentResource:
         """
         arguments = original_arguments(organization_id, collection_id, content_id, source_revision)
         return original_descriptor(self._execute_original(arguments), arguments)
+
+    def original_range(
+        self,
+        organization_id: str,
+        collection_id: str,
+        content_id: str,
+        source_revision: str,
+        *,
+        offset: int,
+        length: int,
+    ) -> ContentOriginalRange:
+        """Read one bounded range from the exact retained revision.
+
+        Offset is inclusive; length is 1..262144 bytes. Each call reauthorizes
+        through the agent gateway. The descriptor and range framing are verified;
+        callers assembling partial ranges must verify the complete size and SHA-256.
+        A range containing the entire file also verifies its SHA-256 here.
+
+        Args:
+            organization_id: Organization matching the configured agent key.
+            collection_id: Collection owning the retained content.
+            content_id: Content identifier.
+            source_revision: Exact opaque admitted revision.
+            offset: Inclusive byte offset, from 0 through 2147483647.
+            length: Requested byte count, from 1 through 262144.
+
+        Returns:
+            Verified descriptor, actual offset, decoded bytes, and EOF indicator.
+
+        Raises:
+            ControlTowerError: If input, authorization, transport, or range validation fails.
+        """
+        arguments = range_arguments(
+            organization_id,
+            collection_id,
+            content_id,
+            source_revision,
+            offset=offset,
+            length=length,
+        )
+        return original_range(self._execute_original(arguments), arguments)
 
     def iter_original(
         self,
@@ -838,6 +882,47 @@ class AsyncContentResource:
         """
         arguments = original_arguments(organization_id, collection_id, content_id, source_revision)
         return original_descriptor(await self._execute_original(arguments), arguments)
+
+    async def original_range(
+        self,
+        organization_id: str,
+        collection_id: str,
+        content_id: str,
+        source_revision: str,
+        *,
+        offset: int,
+        length: int,
+    ) -> ContentOriginalRange:
+        """Read one bounded range from the exact retained revision.
+
+        Offset is inclusive; length is 1..262144 bytes. Each call reauthorizes
+        through the agent gateway. The descriptor and range framing are verified;
+        callers assembling partial ranges must verify the complete size and SHA-256.
+        A range containing the entire file also verifies its SHA-256 here.
+
+        Args:
+            organization_id: Organization matching the configured agent key.
+            collection_id: Collection owning the retained content.
+            content_id: Content identifier.
+            source_revision: Exact opaque admitted revision.
+            offset: Inclusive byte offset, from 0 through 2147483647.
+            length: Requested byte count, from 1 through 262144.
+
+        Returns:
+            Verified descriptor, actual offset, decoded bytes, and EOF indicator.
+
+        Raises:
+            ControlTowerError: If input, authorization, transport, or range validation fails.
+        """
+        arguments = range_arguments(
+            organization_id,
+            collection_id,
+            content_id,
+            source_revision,
+            offset=offset,
+            length=length,
+        )
+        return original_range(await self._execute_original(arguments), arguments)
 
     async def iter_original(
         self,

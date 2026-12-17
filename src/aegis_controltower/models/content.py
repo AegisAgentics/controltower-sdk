@@ -29,6 +29,15 @@ class ContentOriginal(ResponseModel):
     sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
 
 
+class ContentOriginalRange(ResponseModel):
+    """One authorized range; partial bytes do not verify the complete file digest."""
+
+    descriptor: ContentOriginal
+    offset: int = Field(ge=0)
+    data: bytes
+    eof: bool
+
+
 class ContentSearchType(str, Enum):
     """Search strategies supported by the content API."""
 

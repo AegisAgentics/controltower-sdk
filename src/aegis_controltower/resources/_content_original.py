@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from .._types import JsonValue
 from ..exceptions import AuthenticationError, RequestError
-from ..models.content import ContentOriginal
+from ..models.content import ContentOriginal, ContentOriginalRange
 
 CAPABILITY = "context_hub.get_content_original"
 MAX_CHUNK_BYTES = 262_144
@@ -98,6 +98,53 @@ def original_descriptor(
     return descriptor
 
 
+def range_arguments(
+    organization_id: str,
+    collection_id: str,
+    content_id: str,
+    source_revision: str,
+    *,
+    offset: int,
+    length: int,
+) -> dict[str, JsonValue]:
+    """Build one bounded range request, preserving the exact source identity."""
+    arguments = original_arguments(organization_id, collection_id, content_id, source_revision)
+    check_chunk_size(length)
+    if type(offset) is not int or not 0 <= offset <= 2_147_483_647:
+        raise RequestError("Invalid original offset", code="ORIGINAL_INVALID_INPUT")
+    return {**arguments, "offset": offset, "length": length}
+
+
+def original_range(
+    result: Mapping[str, Any], arguments: Mapping[str, JsonValue]
+) -> ContentOriginalRange:
+    """Validate one range; verify SHA-256 only when it contains the entire file."""
+    descriptor, original = _parse_result(result, arguments)
+    offset, length = arguments["offset"], arguments["length"]
+    if type(offset) is not int or type(length) is not int or offset > descriptor.size_bytes:
+        raise _integrity_error()
+    size = min(length, descriptor.size_bytes - offset)
+    eof = offset + size == descriptor.size_bytes
+    data = original["dataBase64"]
+    if (
+        type(original["offset"]) is not int
+        or original["offset"] != offset
+        or original["eof"] is not eof
+        or not isinstance(data, str)
+        or len(data) != 4 * ((size + 2) // 3)
+    ):
+        raise _integrity_error()
+    try:
+        chunk = base64.b64decode(data, validate=True)
+    except (ValueError, binascii.Error):
+        raise _integrity_error() from None
+    if len(chunk) != size or base64.b64encode(chunk).decode("ascii") != data:
+        raise _integrity_error()
+    if offset == 0 and eof and hashlib.sha256(chunk).hexdigest() != descriptor.sha256:
+        raise _integrity_error()
+    return ContentOriginalRange(descriptor=descriptor, offset=offset, data=chunk, eof=eof)
+
+
 class OriginalDownload:
     """Verify contiguous bounded ranges against one immutable descriptor."""
 
@@ -117,25 +164,11 @@ class OriginalDownload:
 
     def accept(self, result: Mapping[str, Any]) -> bytes:
         """Validate the returned range before releasing it to the caller."""
-        descriptor, original = _parse_result(result, self.arguments)
-        offset, data, eof = (original[field] for field in _RANGE_FIELDS)
-        expected_size = min(self.chunk_size, self.descriptor.size_bytes - self.offset)
-        expected_eof = self.offset + expected_size == self.descriptor.size_bytes
-        if (
-            descriptor != self.descriptor
-            or type(offset) is not int
-            or offset != self.offset
-            or eof is not expected_eof
-            or not isinstance(data, str)
-            or len(data) != 4 * ((expected_size + 2) // 3)
-        ):
+        validated = original_range(result, self.range_arguments())
+        if validated.descriptor != self.descriptor:
             raise _integrity_error()
-        try:
-            chunk = base64.b64decode(data, validate=True)
-        except (ValueError, binascii.Error):
-            raise _integrity_error() from None
-        if len(chunk) != expected_size or base64.b64encode(chunk).decode("ascii") != data:
-            raise _integrity_error()
+        chunk = validated.data
+        expected_eof = validated.eof
         self._digest.update(chunk)
         self.offset += len(chunk)
         if expected_eof:
