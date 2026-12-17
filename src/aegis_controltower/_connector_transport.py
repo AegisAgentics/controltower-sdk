@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any, Literal, Protocol
 
@@ -50,16 +51,15 @@ class _AsyncMcpTransport(Protocol):
 
 
 def _body(
-    connector_id: str,
+    connector_id: str | None,
     arguments: Mapping[str, JsonValue],
     idempotency_key: str | None,
     aegis_correlation: Mapping[str, JsonValue] | None,
     confirmation_token: str | None,
 ) -> dict[str, JsonValue]:
-    payload: dict[str, JsonValue] = {
-        "connectorId": connector_id,
-        "arguments": dict(arguments),
-    }
+    payload: dict[str, JsonValue] = {"arguments": dict(arguments)}
+    if connector_id is not None:
+        payload["connectorId"] = connector_id
     if idempotency_key is not None:
         payload["idempotencyKey"] = idempotency_key
     if aegis_correlation is not None:
@@ -70,10 +70,14 @@ def _body(
     return payload
 
 
-def _decode_proxy_response(response: httpx.Response, request_id: str) -> dict[str, Any]:
+def _decode_proxy_response(
+    response: httpx.Response, request_id: str, body: bytearray | None = None
+) -> dict[str, Any]:
     try:
-        payload = response.json()
-    except ValueError:
+        payload = response.json() if body is None else json.loads(body)
+    except (ValueError, RecursionError) as error:
+        if body is None and isinstance(error, RecursionError):
+            raise
         raise RequestError(
             "ControlTower connector gateway returned a malformed response",
             request_id=request_id,
@@ -87,9 +91,11 @@ def _decode_proxy_response(response: httpx.Response, request_id: str) -> dict[st
         )
     response_request_id = payload.get("requestId")
     safe_request_id = response_request_id if isinstance(response_request_id, str) else request_id
-    if response.status_code in {401, 403}:
+    code = payload.get("code")
+    if response.status_code in {401, 403} or code == "ORIGINAL_AUTH_REQUIRED":
         raise AuthenticationError(
             "ControlTower connector authentication was denied",
+            code=code if isinstance(code, str) else None,
             request_id=safe_request_id,
             status_code=response.status_code,
         )
@@ -114,7 +120,7 @@ def _decode_proxy_response(response: httpx.Response, request_id: str) -> dict[st
             "ControlTower connector request was rejected"
             if response.status_code < 500
             else "ControlTower connector gateway is unavailable",
-            code=payload.get("code") if isinstance(payload.get("code"), str) else None,
+            code=code if isinstance(code, str) else None,
             request_id=safe_request_id,
             status_code=response.status_code,
         )
@@ -126,6 +132,48 @@ def _decode_proxy_response(response: httpx.Response, request_id: str) -> dict[st
             status_code=response.status_code,
         )
     return dict(result)
+
+
+def _proxy_request(
+    config: ClientConfig, capability_id: str
+) -> tuple[str, dict[str, str]]:
+    if config.agent_api_key is None:
+        raise ConfigurationError("ControlTower agent API key is required for proxy transport")
+    return (
+        f"{config.connector_gateway_endpoint}/v1/agent/tools/{capability_id}/execute",
+        {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {config.agent_api_key.get_secret_value()}",
+            "Content-Type": "application/json",
+            "User-Agent": f"aegis-controltower-python/{__version__}",
+        },
+    )
+
+
+def _require_identity_response(response: httpx.Response, request_id: str) -> None:
+    if response.headers.get("content-encoding", "identity").strip().casefold() == "identity":
+        return
+    if response.status_code in {401, 403}:
+        raise AuthenticationError(
+            "ControlTower connector authentication was denied",
+            request_id=request_id,
+            status_code=response.status_code,
+        )
+    raise RequestError(
+        "ControlTower connector gateway returned an unsupported response encoding",
+        request_id=request_id,
+        status_code=response.status_code,
+    )
+
+
+def _append_response_chunk(
+    body: bytearray, chunk: bytes, max_response_bytes: int, request_id: str
+) -> None:
+    if len(body) + len(chunk) > max_response_bytes:
+        raise RequestError(
+            "ControlTower gateway response exceeded its bound", request_id=request_id
+        )
+    body.extend(chunk)
 
 
 class ConnectorDispatcher:
@@ -177,26 +225,39 @@ class ConnectorDispatcher:
                     aegis_correlation=aegis_correlation,
                 )
             )
-        if self._config.agent_api_key is None:
-            raise ConfigurationError("ControlTower agent API key is required for proxy transport")
+        return self.execute_proxy(
+            capability_id,
+            _body(connector_id, arguments, idempotency_key, aegis_correlation, confirmation_token),
+        )
+
+    def execute_proxy(
+        self,
+        capability_id: str,
+        body: dict[str, JsonValue],
+        *,
+        max_response_bytes: int | None = None,
+    ) -> dict[str, Any]:
+        """Use the existing agent HTTP route with the supplied request envelope."""
+        url, headers = _proxy_request(self._config, capability_id)
         request_id = "connector-sdk"
         try:
+            if max_response_bytes is not None:
+                with self._client.stream(
+                    "POST",
+                    url,
+                    json=body,
+                    headers={**headers, "Accept-Encoding": "identity"},
+                    timeout=self._config.httpx_timeout,
+                ) as response:
+                    _require_identity_response(response, request_id)
+                    response_body = bytearray()
+                    for chunk in response.iter_bytes(chunk_size=65536):
+                        _append_response_chunk(
+                            response_body, chunk, max_response_bytes, request_id
+                        )
+                    return _decode_proxy_response(response, request_id, response_body)
             response = self._client.post(
-                f"{self._config.connector_gateway_endpoint}/v1/agent/tools/{capability_id}/execute",
-                json=_body(
-                    connector_id,
-                    arguments,
-                    idempotency_key,
-                    aegis_correlation,
-                    confirmation_token,
-                ),
-                headers={
-                    "Accept": "application/json",
-                    "Authorization": f"Bearer {self._config.agent_api_key.get_secret_value()}",
-                    "Content-Type": "application/json",
-                    "User-Agent": f"aegis-controltower-python/{__version__}",
-                },
-                timeout=self._config.httpx_timeout,
+                url, json=body, headers=headers, timeout=self._config.httpx_timeout
             )
         except httpx.TimeoutException:
             raise RequestError(
@@ -258,26 +319,39 @@ class AsyncConnectorDispatcher:
                     aegis_correlation=aegis_correlation,
                 )
             )
-        if self._config.agent_api_key is None:
-            raise ConfigurationError("ControlTower agent API key is required for proxy transport")
+        return await self.execute_proxy(
+            capability_id,
+            _body(connector_id, arguments, idempotency_key, aegis_correlation, confirmation_token),
+        )
+
+    async def execute_proxy(
+        self,
+        capability_id: str,
+        body: dict[str, JsonValue],
+        *,
+        max_response_bytes: int | None = None,
+    ) -> dict[str, Any]:
+        """Use the existing agent HTTP route with the supplied request envelope."""
+        url, headers = _proxy_request(self._config, capability_id)
         request_id = "connector-sdk"
         try:
+            if max_response_bytes is not None:
+                async with self._client.stream(
+                    "POST",
+                    url,
+                    json=body,
+                    headers={**headers, "Accept-Encoding": "identity"},
+                    timeout=self._config.httpx_timeout,
+                ) as response:
+                    _require_identity_response(response, request_id)
+                    response_body = bytearray()
+                    async for chunk in response.aiter_bytes(chunk_size=65536):
+                        _append_response_chunk(
+                            response_body, chunk, max_response_bytes, request_id
+                        )
+                    return _decode_proxy_response(response, request_id, response_body)
             response = await self._client.post(
-                f"{self._config.connector_gateway_endpoint}/v1/agent/tools/{capability_id}/execute",
-                json=_body(
-                    connector_id,
-                    arguments,
-                    idempotency_key,
-                    aegis_correlation,
-                    confirmation_token,
-                ),
-                headers={
-                    "Accept": "application/json",
-                    "Authorization": f"Bearer {self._config.agent_api_key.get_secret_value()}",
-                    "Content-Type": "application/json",
-                    "User-Agent": f"aegis-controltower-python/{__version__}",
-                },
-                timeout=self._config.httpx_timeout,
+                url, json=body, headers=headers, timeout=self._config.httpx_timeout
             )
         except httpx.TimeoutException:
             raise RequestError(

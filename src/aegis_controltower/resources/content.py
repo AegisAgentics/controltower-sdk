@@ -7,19 +7,27 @@ import hashlib
 import mimetypes
 import os
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, cast
 
 from pydantic import BaseModel
 
+from .._connector_transport import AsyncConnectorDispatcher, ConnectorDispatcher
 from .._types import JsonValue
-from ..exceptions import ContentProcessingError, PollingTimeoutError, RequestError
+from ..exceptions import (
+    AuthenticationError,
+    ConfigurationError,
+    ContentProcessingError,
+    PollingTimeoutError,
+    RequestError,
+)
 from ..models.content import (
     Content,
     ContentConnection,
     ContentIdRequest,
+    ContentOriginal,
     ContentResourceRequest,
     ContentSearchType,
     ContentStatus,
@@ -53,6 +61,16 @@ from ..operations.content import (
     REQUEST_FILE_UPLOAD,
     RETRY_FAILED_CONTENT,
     SEARCH_CONTENTS,
+)
+from ._content_original import (
+    CAPABILITY,
+    MAX_CHUNK_BYTES,
+    MAX_RESPONSE_BYTES,
+    OriginalDownload,
+    check_chunk_size,
+    original_arguments,
+    original_descriptor,
+    original_transport_error,
 )
 
 _CHUNK_SIZE = 64 * 1024
@@ -164,6 +182,7 @@ class ContentResource:
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        _original_dispatcher: ConnectorDispatcher | None = None,
         _ensure_open: Callable[[], None] = _always_open,
     ) -> None:
         """Initialize a synchronous content resource.
@@ -176,6 +195,7 @@ class ContentResource:
             _ensure_open: Internal client lifecycle guard.
         """
         self._transport = transport
+        self._original_dispatcher = _original_dispatcher
         self._sleep = sleep
         self._monotonic = monotonic
         self._now = now
@@ -280,6 +300,72 @@ class ContentResource:
             "GetContentResource", GET_CONTENT_RESOURCE, _variables(request)
         )
         return ContentResourceModel.model_validate(_root(data, "contentResource"))
+
+    def original(
+        self, organization_id: str, collection_id: str, content_id: str, source_revision: str
+    ) -> ContentOriginal:
+        """Read metadata for the exact retained revision through the agent gateway.
+
+        Args:
+            organization_id: Organization that must match the configured agent key.
+            collection_id: Collection that owns the retained content.
+            content_id: Content identifier.
+            source_revision: Exact opaque revision of the admitted original.
+
+        Returns:
+            The original descriptor, including admitted MIME type, byte size, and SHA-256.
+
+        Raises:
+            ControlTowerError: If the input is invalid or original access fails.
+        """
+        arguments = original_arguments(organization_id, collection_id, content_id, source_revision)
+        return original_descriptor(self._execute_original(arguments), arguments)
+
+    def iter_original(
+        self,
+        organization_id: str,
+        collection_id: str,
+        content_id: str,
+        source_revision: str,
+        *,
+        chunk_size: int = MAX_CHUNK_BYTES,
+    ) -> Iterator[bytes]:
+        """Yield authorized original byte ranges and verify size and SHA-256 at EOF.
+
+        Consume the iterator to completion before accepting the complete file.
+
+        Args:
+            organization_id: Organization that must match the configured agent key.
+            collection_id: Collection that owns the retained content.
+            content_id: Content identifier.
+            source_revision: Exact opaque revision of the admitted original.
+            chunk_size: Maximum bytes to request per range, from 1 through 262144.
+
+        Returns:
+            An iterator of contiguous byte chunks from the retained original.
+
+        Raises:
+            ControlTowerError: If the input is invalid, access fails, or verification fails.
+        """
+        check_chunk_size(chunk_size)
+        arguments = original_arguments(organization_id, collection_id, content_id, source_revision)
+        result = self._execute_original(arguments)
+        download = OriginalDownload(original_descriptor(result, arguments), arguments, chunk_size)
+        while not download.done:
+            chunk = download.accept(self._execute_original(download.range_arguments()))
+            if chunk:
+                yield chunk
+
+    def _execute_original(self, arguments: dict[str, JsonValue]) -> dict[str, Any]:
+        self._ensure_open()
+        if self._original_dispatcher is None:
+            raise ConfigurationError("ControlTower agent gateway is required for original reads")
+        try:
+            return self._original_dispatcher.execute_proxy(
+                CAPABILITY, {"arguments": arguments}, max_response_bytes=MAX_RESPONSE_BYTES
+            )
+        except (RequestError, AuthenticationError) as error:
+            original_transport_error(error)
 
     def status(self, content_id: str) -> ContentStatus:
         """Get the latest processing status for content.
@@ -614,6 +700,7 @@ class AsyncContentResource:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        _original_dispatcher: AsyncConnectorDispatcher | None = None,
         _ensure_open: Callable[[], None] = _always_open,
     ) -> None:
         """Initialize an asynchronous content resource.
@@ -626,6 +713,7 @@ class AsyncContentResource:
             _ensure_open: Internal client lifecycle guard.
         """
         self._transport = transport
+        self._original_dispatcher = _original_dispatcher
         self._sleep = sleep
         self._monotonic = monotonic
         self._now = now
@@ -730,6 +818,72 @@ class AsyncContentResource:
             "GetContentResource", GET_CONTENT_RESOURCE, _variables(request)
         )
         return ContentResourceModel.model_validate(_root(data, "contentResource"))
+
+    async def original(
+        self, organization_id: str, collection_id: str, content_id: str, source_revision: str
+    ) -> ContentOriginal:
+        """Read metadata for the exact retained revision through the agent gateway.
+
+        Args:
+            organization_id: Organization that must match the configured agent key.
+            collection_id: Collection that owns the retained content.
+            content_id: Content identifier.
+            source_revision: Exact opaque revision of the admitted original.
+
+        Returns:
+            The original descriptor, including admitted MIME type, byte size, and SHA-256.
+
+        Raises:
+            ControlTowerError: If the input is invalid or original access fails.
+        """
+        arguments = original_arguments(organization_id, collection_id, content_id, source_revision)
+        return original_descriptor(await self._execute_original(arguments), arguments)
+
+    async def iter_original(
+        self,
+        organization_id: str,
+        collection_id: str,
+        content_id: str,
+        source_revision: str,
+        *,
+        chunk_size: int = MAX_CHUNK_BYTES,
+    ) -> AsyncIterator[bytes]:
+        """Yield authorized original byte ranges and verify size and SHA-256 at EOF.
+
+        Consume the iterator to completion before accepting the complete file.
+
+        Args:
+            organization_id: Organization that must match the configured agent key.
+            collection_id: Collection that owns the retained content.
+            content_id: Content identifier.
+            source_revision: Exact opaque revision of the admitted original.
+            chunk_size: Maximum bytes to request per range, from 1 through 262144.
+
+        Returns:
+            An iterator of contiguous byte chunks from the retained original.
+
+        Raises:
+            ControlTowerError: If the input is invalid, access fails, or verification fails.
+        """
+        check_chunk_size(chunk_size)
+        arguments = original_arguments(organization_id, collection_id, content_id, source_revision)
+        result = await self._execute_original(arguments)
+        download = OriginalDownload(original_descriptor(result, arguments), arguments, chunk_size)
+        while not download.done:
+            chunk = download.accept(await self._execute_original(download.range_arguments()))
+            if chunk:
+                yield chunk
+
+    async def _execute_original(self, arguments: dict[str, JsonValue]) -> dict[str, Any]:
+        self._ensure_open()
+        if self._original_dispatcher is None:
+            raise ConfigurationError("ControlTower agent gateway is required for original reads")
+        try:
+            return await self._original_dispatcher.execute_proxy(
+                CAPABILITY, {"arguments": arguments}, max_response_bytes=MAX_RESPONSE_BYTES
+            )
+        except (RequestError, AuthenticationError) as error:
+            original_transport_error(error)
 
     async def status(self, content_id: str) -> ContentStatus:
         """Get the latest processing status for content asynchronously.

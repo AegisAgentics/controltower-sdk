@@ -22,6 +22,7 @@ from .connectors import (
 from .content import (
     Content,
     ContentConnection,
+    ContentOriginal,
     ContentResource,
     ContentSearchType,
     ContentStatus,
@@ -46,6 +47,7 @@ __all__ = [
     "ConnectorResult",
     "Content",
     "ContentConnection",
+    "ContentOriginal",
     "ContentResource",
     "ContentSearchType",
     "ContentStatus",

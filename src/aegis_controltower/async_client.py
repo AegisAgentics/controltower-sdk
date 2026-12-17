@@ -84,6 +84,7 @@ class AsyncControlTower:
         )
         self.content = AsyncContentResource(
             self._transport,
+            _original_dispatcher=self._connector_dispatcher,
             _ensure_open=self._ensure_open,
         )
         self.retrieval = AsyncRetrievalResource(self._transport, _ensure_open=self._ensure_open)
