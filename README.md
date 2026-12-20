@@ -7,12 +7,25 @@ putting file bytes in GraphQL.
 
 ## Install and configure
 
-The SDK supports Python 3.10 through 3.13. Install it from the approved package index or an
-editable checkout:
+The SDK supports Python 3.10 through 3.13. Distribution is through GitHub, not PyPI.
+Install current development code from main:
 
 ```shell
-python -m pip install aegis-controltower
-# Development checkout:
+python -m pip install 'aegis-controltower @ git+https://github.com/AegisAgentics/controltower-sdk.git@main'
+```
+
+For reproducible deployments, replace `<full-commit-sha>` below with a reviewed, published
+commit SHA. You can also use an existing release tag; confirm that the tag exists first.
+
+```shell
+python -m pip install 'aegis-controltower @ git+https://github.com/AegisAgentics/controltower-sdk.git@<full-commit-sha>'
+```
+
+For an editable development checkout:
+
+```shell
+git clone https://github.com/AegisAgentics/controltower-sdk.git
+cd controltower-sdk
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
@@ -25,11 +38,16 @@ place.
 
 ```shell
 export AEGIS_CONTROLTOWER_API_KEY='aegis_sdk_replace_with_your_key'
-export AEGIS_CONTROLTOWER_BASE_URL='https://api.example.com'  # optional when using the default
+export AEGIS_CONTROLTOWER_BASE_URL='https://api.3.aegisagentics.com'  # optional when using the default
 ```
 
 Explicit constructor values take precedence over `AEGIS_CONTROLTOWER_API_KEY` and
-`AEGIS_CONTROLTOWER_BASE_URL`.
+`AEGIS_CONTROLTOWER_BASE_URL`. The default SDK API is `https://api.3.aegisagentics.com`
+and the default agent gateway is `https://mcp.3.aegisagentics.com`. Set `base_url`
+and `gateway_url` explicitly, or their environment variables, for another deployment.
+When you override only the API base URL, the gateway uses that same origin for compatibility
+with single-origin deployments. Set both URLs when your API and gateway have separate origins.
+Your deployment must provide the API, gateway capabilities, and authorized credentials you use.
 
 ## Governed provider connectors
 
@@ -39,7 +57,7 @@ runtime or a provider API.
 
 ```shell
 export AEGIS_CONTROLTOWER_AGENT_API_KEY='agk_replace_with_your_agent_key'
-export AEGIS_CONTROLTOWER_GATEWAY_URL='https://gateway.example.com'  # optional
+export AEGIS_CONTROLTOWER_GATEWAY_URL='https://mcp.3.aegisagentics.com'  # optional
 ```
 
 The typed resources are `gmail`, `google_drive`, `google_calendar`, `dropbox`, `granola`, and
@@ -142,6 +160,62 @@ opaque `page_info.end_cursor` unchanged to the next request. `content.search` su
 semantic, keyword, hybrid, and metadata searches. Ingestion retries are safe only when callers use
 a stable `idempotency_key` for the same payload.
 
+## Retained originals
+
+`content.original`, `content.original_range`, and `content.iter_original` read an exact retained
+source revision through the agent gateway. Configure `agent_api_key` (or
+`AEGIS_CONTROLTOWER_AGENT_API_KEY`); the SDK `api_key` used for GraphQL does not authorize these
+reads. Each request requires `organization_id`, `collection_id`, `content_id`, and the exact opaque
+`source_revision`. The organization must match the agent key, and the gateway authorizes access
+to the requested content. These methods always use the gateway proxy route, even when connector
+transport is configured as MCP.
+
+The synchronous signatures on `client.content` are:
+
+```python
+original(organization_id, collection_id, content_id, source_revision) -> ContentOriginal
+original_range(organization_id, collection_id, content_id, source_revision, *, offset, length) -> ContentOriginalRange
+iter_original(organization_id, collection_id, content_id, source_revision, *, chunk_size=262144) -> Iterator[bytes]
+```
+
+On `AsyncControlTower`, await `original(...)` and `original_range(...)` with the same arguments
+and return models. `iter_original(...)` returns an `AsyncIterator[bytes]`; consume it with
+`async for`, without awaiting the iterator itself.
+
+```python
+with ControlTower(agent_api_key=agent_key) as client:
+    original = client.content.original(org_id, collection_id, content_id, source_revision)
+    with open("original.bin", "wb") as destination:
+        for chunk in client.content.iter_original(
+            org_id, collection_id, content_id, source_revision
+        ):
+            destination.write(chunk)
+
+
+async def download_original(agent_key, org_id, collection_id, content_id, source_revision):
+    async with AsyncControlTower(agent_api_key=agent_key) as client:
+        original = await client.content.original(org_id, collection_id, content_id, source_revision)
+        chunks = [
+            chunk
+            async for chunk in client.content.iter_original(
+                org_id, collection_id, content_id, source_revision
+            )
+        ]
+        return original, b"".join(chunks)
+```
+
+`original` returns metadata including admitted MIME type, byte size, and SHA-256. Streaming
+integrity (complete size and SHA-256) is validated only when the iterator is fully consumed;
+partial consumption does not verify the complete file. Accept the downloaded file only after
+iteration completes successfully. The async example collects chunks in memory; applications can
+instead write each chunk to their chosen destination.
+
+For partial reads, `offset` is inclusive and ranges from 0 through 2147483647. Both `length`
+and streaming `chunk_size` must be from 1 through 262144 bytes. `original_range` verifies the
+descriptor and range framing; callers assembling partial ranges must verify the complete size
+and SHA-256. A range containing the entire file also verifies its SHA-256. Each range request
+reauthorizes access through the gateway.
+
 ## Retrieval and web search
 
 ```python
@@ -227,7 +301,13 @@ python -m build
 python -m twine check dist/*
 ```
 
-The GitHub release workflow validates Python 3.10–3.13, builds distributions, checks them with
-Twine, and generates build provenance. Publishing is possible only for a `v*` tag through the
-repository's approval-gated `pypi` environment and PyPI trusted publishing—there is no long-lived
-PyPI token in this repository. `workflow_dispatch` verifies a build without publishing.
+The GitHub release workflow validates Python 3.10–3.13, builds wheel and source distributions,
+checks them with Twine, and generates build provenance. A `v*` tag publishes those distributions
+as GitHub Release assets. `workflow_dispatch` verifies a build and uploads the `distributions`
+workflow artifact without publishing a release. There is no PyPI publishing step. Customers can
+install a wheel downloaded from a GitHub Release with `python -m pip install ./<wheel-file>.whl`,
+or use the GitHub commit install above. Only use tags and assets that exist in the repository.
+
+## License
+
+The SDK is available under the [MIT License](LICENSE).

@@ -48,7 +48,7 @@ def test_api_key_requires_sdk_prefix(api_key: str) -> None:
 def test_default_endpoint_and_timeout_phases_are_finite() -> None:
     config = ClientConfig(api_key="aegis_sdk_value")
 
-    assert config.endpoint == "https://api.2.aegisagentics.com/v1/sdk/graphql"
+    assert config.endpoint == "https://api.3.aegisagentics.com/v1/sdk/graphql"
     assert isinstance(config.timeout, tuple)
     assert all(value is not None and math.isfinite(value) and value > 0 for value in config.timeout)
 
@@ -96,3 +96,51 @@ def test_retry_policy_uses_bounded_exponential_delays() -> None:
     assert policy.delay_for_retry(2) == 1.0
     assert policy.delay_for_retry(5) == 4.0
     assert policy.delay_for_retry(1, retry_after=2.25) == 2.25
+
+
+@pytest.fixture
+def clean_endpoint_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("AEGIS_CONTROLTOWER_BASE_URL", "AEGIS_CONTROLTOWER_GATEWAY_URL"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.usefixtures("clean_endpoint_environment")
+def test_default_api_and_gateway_origins_are_separate() -> None:
+    config = ClientConfig(api_key="aegis_sdk_value")
+    assert config.base_url == "https://api.3.aegisagentics.com"
+    assert config.connector_gateway_endpoint == "https://mcp.3.aegisagentics.com"
+
+
+@pytest.mark.usefixtures("clean_endpoint_environment")
+@pytest.mark.parametrize("source", ["constructor", "environment"])
+def test_custom_base_remains_gateway_fallback(source: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    values = {"api_key": "aegis_sdk_value"}
+    if source == "constructor":
+        values["base_url"] = "https://custom.example///"
+    else:
+        monkeypatch.setenv("AEGIS_CONTROLTOWER_BASE_URL", "https://custom.example///")
+    config = ClientConfig(**values)
+    assert config.base_url == "https://custom.example"
+    assert config.gateway_url == config.base_url
+
+
+@pytest.mark.usefixtures("clean_endpoint_environment")
+def test_gateway_override_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AEGIS_CONTROLTOWER_BASE_URL", "https://base-env.example")
+    monkeypatch.setenv("AEGIS_CONTROLTOWER_GATEWAY_URL", "https://gateway-env.example///")
+    config = ClientConfig(api_key="aegis_sdk_value", base_url="https://base.example")
+    assert config.gateway_url == "https://gateway-env.example"
+    config = ClientConfig(
+        api_key="aegis_sdk_value",
+        base_url="https://base.example",
+        gateway_url=" https://gateway.example/// ",
+    )
+    assert config.gateway_url == "https://gateway.example"
+
+
+@pytest.mark.usefixtures("clean_endpoint_environment")
+@pytest.mark.parametrize("field", ["base_url", "gateway_url"])
+@pytest.mark.parametrize("value", ["", "  ", "relative/path", "ftp://example.com"])
+def test_invalid_endpoint_overrides_remain_errors(field: str, value: str) -> None:
+    with pytest.raises(ConfigurationError):
+        ClientConfig(api_key="aegis_sdk_value", **{field: value})

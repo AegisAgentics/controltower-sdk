@@ -21,7 +21,8 @@ from pydantic import (
 
 from .exceptions import ConfigurationError
 
-_DEFAULT_BASE_URL = "https://api.2.aegisagentics.com"
+_DEFAULT_BASE_URL = "https://api.3.aegisagentics.com"
+_DEFAULT_GATEWAY_URL = "https://mcp.3.aegisagentics.com"
 _GRAPHQL_PATH = "/v1/sdk/graphql"
 _CONNECTOR_TRANSPORTS = frozenset({"proxy", "mcp"})
 
@@ -77,7 +78,7 @@ class ClientConfig(BaseModel):
     api_key: SecretStr | None = None
     agent_api_key: SecretStr | None = None
     base_url: str = _DEFAULT_BASE_URL
-    gateway_url: str = _DEFAULT_BASE_URL
+    gateway_url: str = _DEFAULT_GATEWAY_URL
     connector_transport: Literal["proxy", "mcp"] = "proxy"
     timeout: tuple[float, float, float, float] = (10.0, 60.0, 60.0, 60.0)
     retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)
@@ -96,11 +97,13 @@ class ClientConfig(BaseModel):
             values["api_key"] = os.environ.get("AEGIS_CONTROLTOWER_API_KEY")
         if "agent_api_key" not in values:
             values["agent_api_key"] = os.environ.get("AEGIS_CONTROLTOWER_AGENT_API_KEY")
+        custom_base = "base_url" in values or "AEGIS_CONTROLTOWER_BASE_URL" in os.environ
         if "base_url" not in values:
             values["base_url"] = os.environ.get("AEGIS_CONTROLTOWER_BASE_URL", _DEFAULT_BASE_URL)
         if "gateway_url" not in values:
             values["gateway_url"] = os.environ.get(
-                "AEGIS_CONTROLTOWER_GATEWAY_URL", values["base_url"]
+                "AEGIS_CONTROLTOWER_GATEWAY_URL",
+                values["base_url"] if custom_base else _DEFAULT_GATEWAY_URL,
             )
         if "connector_transport" not in values:
             values["connector_transport"] = os.environ.get("AEGIS_CONNECTOR_TRANSPORT", "proxy")
