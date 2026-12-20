@@ -33,6 +33,8 @@ EXPECTED_PUBLIC_NAMESPACE = frozenset(
         "Content",
         "ContentConnection",
         "ContentProcessingError",
+        "ContentOriginal",
+        "ContentOriginalRange",
         "ContentResource",
         "ContentSearchType",
         "ContentStatus",

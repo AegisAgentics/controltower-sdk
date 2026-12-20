@@ -21,6 +21,8 @@ EXPECTED_PUBLIC_NAMESPACE = {
     "Content",
     "ContentConnection",
     "ContentProcessingError",
+    "ContentOriginal",
+    "ContentOriginalRange",
     "ContentResource",
     "ContentSearchType",
     "ContentStatus",

@@ -82,6 +82,7 @@ class ControlTower:
         )
         self.content = ContentResource(
             self._transport,
+            _original_dispatcher=self._connector_dispatcher,
             _ensure_open=self._ensure_open,
         )
         self.retrieval = RetrievalResource(self._transport, _ensure_open=self._ensure_open)

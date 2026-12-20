@@ -16,6 +16,28 @@ from .common import NonEmptyStr, PageInfo, RequestModel, ResponseModel
 OptionalNonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+class ContentOriginal(ResponseModel):
+    """Descriptor for one exact, retained original without prepared text or bytes."""
+
+    organization_id: str = Field(alias="organizationId", min_length=1, max_length=1024)
+    collection_id: str = Field(alias="collectionId", min_length=1, max_length=1024)
+    content_id: str = Field(alias="contentId", min_length=1, max_length=1024)
+    source_revision: str = Field(alias="sourceRevision", min_length=1, max_length=1024)
+    file_name: str = Field(alias="fileName", min_length=1)
+    mime_type: str = Field(alias="mimeType", min_length=1)
+    size_bytes: int = Field(alias="sizeBytes", ge=0, le=2_147_483_647)
+    sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+
+
+class ContentOriginalRange(ResponseModel):
+    """One authorized range; partial bytes do not verify the complete file digest."""
+
+    descriptor: ContentOriginal
+    offset: int = Field(ge=0)
+    data: bytes
+    eof: bool
+
+
 class ContentSearchType(str, Enum):
     """Search strategies supported by the content API."""
 
@@ -303,6 +325,7 @@ __all__ = [
     "Content",
     "ContentConnection",
     "ContentIdRequest",
+    "ContentOriginal",
     "ContentResource",
     "ContentResourceRequest",
     "ContentSearchType",
