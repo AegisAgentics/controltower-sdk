@@ -134,9 +134,7 @@ def _decode_proxy_response(
     return dict(result)
 
 
-def _proxy_request(
-    config: ClientConfig, capability_id: str
-) -> tuple[str, dict[str, str]]:
+def _proxy_request(config: ClientConfig, capability_id: str) -> tuple[str, dict[str, str]]:
     if config.agent_api_key is None:
         raise ConfigurationError("ControlTower agent API key is required for proxy transport")
     return (
@@ -252,9 +250,7 @@ class ConnectorDispatcher:
                     _require_identity_response(response, request_id)
                     response_body = bytearray()
                     for chunk in response.iter_bytes(chunk_size=65536):
-                        _append_response_chunk(
-                            response_body, chunk, max_response_bytes, request_id
-                        )
+                        _append_response_chunk(response_body, chunk, max_response_bytes, request_id)
                     return _decode_proxy_response(response, request_id, response_body)
             response = self._client.post(
                 url, json=body, headers=headers, timeout=self._config.httpx_timeout
@@ -346,9 +342,7 @@ class AsyncConnectorDispatcher:
                     _require_identity_response(response, request_id)
                     response_body = bytearray()
                     async for chunk in response.aiter_bytes(chunk_size=65536):
-                        _append_response_chunk(
-                            response_body, chunk, max_response_bytes, request_id
-                        )
+                        _append_response_chunk(response_body, chunk, max_response_bytes, request_id)
                     return _decode_proxy_response(response, request_id, response_body)
             response = await self._client.post(
                 url, json=body, headers=headers, timeout=self._config.httpx_timeout
